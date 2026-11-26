@@ -1,330 +1,193 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Ask questions, dictate a prompt, or bring a clip to your FIS study room.">
+  <title>FIS Chatbot</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/combobox.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/media.js" defer></script>
+  <script src="/study-tools.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6v14M3 4c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3a7.5 7.5 0 1 1 13.8-4.5zM9 11h7M9 14h4"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 10-8.5 8.5A5 5 0 0 1 4.4 11.4l8.5-8.5a3 3 0 0 1 4.2 4.2l-8.4 8.5a1 1 0 0 1-1.4-1.4l7-7"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 15.5A8.3 8.3 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-5 2v4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-tools" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 17h6m-3-3v6"/></symbol>
+  </svg>
 
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="FIS Chatbot — AI-powered assistant with multiple models" />
-    <title>FIS Chatbot</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
-      rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
-  </head>
+  <a class="skip-link" href="#chatInput">Skip to message</a>
+  <aside class="sidebar" id="sidebar" aria-label="Study room navigation">
+    <div class="brand">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+      <div><strong>FIS</strong><span>Learning Assistant</span></div>
+    </div>
+    <button class="new-chat" id="newChatBtn" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
+    <nav class="history" aria-label="Chat history">
+      <h2>Recent chats</h2>
+      <div id="conversationList"></div>
+    </nav>
+    <div class="sidebar-footer">
+      <button class="side-action" id="themeToggle" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-theme"/></svg> Dark theme</button>
+      <button class="side-action" id="settingsToggle" type="button"><svg aria-hidden="true"><use href="#i-settings"/></svg> Settings</button>
+    </div>
+  </aside>
+  <button class="sidebar-scrim" id="sidebarScrim" type="button" aria-label="Close chat history" hidden></button>
 
-  <body>
-
-    <!-- ─── SIDEBAR ──────────────────────────────────────────── -->
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-header">
-        <h1 class="logo">FIS<span>Chat</span></h1>
-        <button class="icon-btn" id="themeToggle" title="Toggle theme">
-          <svg id="themeIconSun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
-            stroke-width="2">
-            <circle cx="12" cy="12" r="5" />
-            <path
-              d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-          </svg>
-          <svg id="themeIconMoon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
-            stroke-width="2" style="display:none">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-        </button>
+  <main class="main" id="main">
+    <header class="top-bar">
+      <div class="room-title">
+        <button class="icon-btn sidebar-toggle" id="sidebarToggle" type="button" aria-label="Chat history" aria-expanded="false" aria-controls="sidebar"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
+        <h1 class="room-heading">Study room</h1>
       </div>
+      <div class="model-control">
+        <span class="free-status">Free models</span>
+        <label class="sr-only" for="chatModel">OpenRouter chat model</label>
+        <div class="combobox combo-wide">
+          <input id="chatModel" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="Loading models…" disabled>
+          <button type="button" tabindex="-1" aria-label="Show chat models" disabled><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+        </div>
+        <button class="small-action" id="retryModels" type="button" hidden>Retry</button>
+      </div>
+    </header>
 
-      <button class="new-chat-btn" id="newChatBtn">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-        New Chat
-      </button>
-
-      <div class="conversation-list" id="conversationList"></div>
-
-      <div class="sidebar-footer">
-        <button class="icon-btn settings-toggle" id="settingsToggle" title="Settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-        </button>
-      </div>
-    </aside>
-
-    <!-- ─── SETTINGS PANEL ───────────────────────────────────── -->
-    <div class="settings-panel" id="settingsPanel">
-      <div class="settings-panel-header">
-        <h3>Settings</h3>
-        <button class="icon-btn" id="settingsClose">&times;</button>
-      </div>
-      <div class="settings-group">
-        <label for="temperatureSlider">Temperature <span id="tempVal">0.7</span></label>
-        <input type="range" id="temperatureSlider" min="0" max="2" step="0.1" value="0.7" />
-      </div>
-      <div class="settings-group">
-        <label for="topPSlider">Top P <span id="topPVal">1</span></label>
-        <input type="range" id="topPSlider" min="0" max="1" step="0.05" value="1" />
-      </div>
-      <div class="settings-group">
-        <label for="maxTokensSlider">Max Tokens <span id="maxTokensVal">2048</span></label>
-        <input type="range" id="maxTokensSlider" min="256" max="4096" step="256" value="2048" />
-      </div>
+    <div class="messages" id="messagesContainer" role="region" aria-label="Conversation" tabindex="0">
+      <div class="thread" id="thread"></div>
     </div>
 
-    <!-- ─── MAIN CHAT AREA ──────────────────────────────────── -->
-    <main class="main" id="main">
-      <!-- Top bar -->
-      <header class="top-bar">
-        <button class="icon-btn sidebar-toggle" id="sidebarToggle" title="Toggle sidebar">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
-        </button>
-        <select class="model-select" id="modelSelect"></select>
-        <div class="top-bar-spacer"></div>
-      </header>
-
-      <!-- Messages -->
-      <div class="messages" id="messagesContainer">
-        <div class="welcome" id="welcome">
-          <div class="welcome-icon">✦</div>
-          <h2>How can I help you today?</h2>
-          <p>Choose a model above, type a message, or upload an image.</p>
-        </div>
-      </div>
-
-      <!-- Input area -->
-      <div class="input-area">
-        <div class="input-wrapper">
-          <div class="image-preview" id="imagePreview" style="display:none">
-            <img id="previewImg" />
-            <button class="remove-img" id="removeImg">&times;</button>
+    <template id="welcomeTemplate">
+      <section class="welcome" aria-labelledby="welcomeTitle">
+        <div class="welcome-lead">
+          <div>
+            <h2 id="welcomeTitle" class="welcome-title">What are we<br class="desktop-break"> learning today?</h2>
+            <p>Work through a tricky idea, talk through a question, or unpack a part of your lesson.</p>
           </div>
-          <div class="input-row">
-            <button class="icon-btn" id="attachBtn" title="Upload image">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-                <path
-                  d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.49" />
-              </svg>
-            </button>
-            <input type="file" id="fileInput" accept="image/*" style="display:none" />
-            <textarea id="chatInput" placeholder="Message FISChat…" rows="1"></textarea>
-            <button class="icon-btn voice-btn" id="voiceBtn" title="Voice settings">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            </button>
-            <button class="icon-btn video-btn" id="videoBtn" title="Generate video">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="23 7 16 12 23 17 23 7" />
-                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-              </svg>
-            </button>
-            <button class="send-btn" id="sendBtn" title="Send message">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
-            </button>
+          <div class="study-art" aria-hidden="true">
+            <div class="study-orbit"></div>
+            <div class="study-sheet study-sheet-back"></div>
+            <div class="study-sheet study-sheet-front"><span></span><i></i><i></i><i></i><svg><use href="#i-book"/></svg></div>
+            <div class="study-play"><svg><use href="#i-video"/></svg></div>
+            <div class="study-spark">✦</div>
           </div>
         </div>
-        <p class="disclaimer">FISChat uses AI models via OpenRouter. Responses may be inaccurate.</p>
-      </div>
-    </main>
-
-    <!-- ─── VOICE MODAL (Grok-style) ───────────────────────────── -->
-    <div class="modal-overlay" id="voiceModal">
-      <div class="voice-modal">
-        <div class="voice-modal-header">
-          <div class="voice-title">
-            <h3>Voice</h3>
-            <span class="voice-badge" id="voiceProviderBadge">Gemini Live</span>
-          </div>
-          <button class="icon-btn" id="voiceModalClose">&times;</button>
-        </div>
-
-        <div class="voice-modal-body">
-          <label class="voice-label">Select Voice</label>
-          <div class="voice-grid" id="voiceGrid">
-            <div class="voice-card selected" data-voice="alloy">
-              <div class="voice-name">Alloy</div>
-              <div class="voice-desc">Neutral • Clear</div>
-            </div>
-            <div class="voice-card" data-voice="echo">
-              <div class="voice-name">Echo</div>
-              <div class="voice-desc">Warm • Male</div>
-            </div>
-            <div class="voice-card" data-voice="fable">
-              <div class="voice-name">Fable</div>
-              <div class="voice-desc">British • Expressive</div>
-            </div>
-            <div class="voice-card" data-voice="onyx">
-              <div class="voice-name">Onyx</div>
-              <div class="voice-desc">Deep • Male</div>
-            </div>
-            <div class="voice-card" data-voice="nova">
-              <div class="voice-name">Nova</div>
-              <div class="voice-desc">Energetic • Female</div>
-            </div>
-            <div class="voice-card" data-voice="shimmer">
-              <div class="voice-name">Shimmer</div>
-              <div class="voice-desc">Soft • Female</div>
-            </div>
-          </div>
-
-          <label class="voice-label">Personality</label>
-          <select id="personalitySelect" class="voice-select">
-            <option value="assistant">🤖 Assistant</option>
-            <option value="teacher">👨‍🏫 Teacher</option>
-            <option value="friend">😊 Friend</option>
-            <option value="professional">💼 Professional</option>
-          </select>
-
-          <label class="voice-label">Speed <span id="speedVal">1.0x</span></label>
-          <input type="range" id="speedSlider" class="voice-slider" min="0.5" max="2.0" step="0.1" value="1.0" />
-
-          <label class="voice-label">Provider</label>
-          <select id="voiceProvider" class="voice-select">
-            <option value="gemini">⚡ Gemini (faster, cheaper)</option>
-            <option value="openai">🎧 OpenAI (higher quality)</option>
-          </select>
-
-          <div class="voice-status" id="voiceStatus">
-            <div class="voice-indicator"></div>
-            <span id="voiceStatusText">Click mic to start speaking</span>
-            <span class="voice-timer" id="voiceTimer">00:00</span>
-          </div>
-
-          <div class="voice-transcripts" id="voiceTranscripts">
-            <div class="voice-transcript" id="userTranscript">You: …</div>
-            <div class="voice-transcript" id="aiTranscript">AI: …</div>
-          </div>
-        </div>
-        <div class="voice-modal-footer">
-          <button class="btn-secondary" id="voiceEndBtn">End conversation</button>
-          <button class="voice-mic-btn" id="voiceMicBtn">
-            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-              <line x1="8" y1="23" x2="16" y2="23" />
-            </svg>
+        <div class="mode-cards" aria-label="Ways to ask">
+          <button type="button" class="mode-card" data-mode="text">
+            <span class="mode-icon"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span><strong>Ask a question</strong><small>Get a step-by-step explanation.</small></span><svg class="mode-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+          </button>
+          <button type="button" class="mode-card" data-mode="voice">
+            <span class="mode-icon"><svg aria-hidden="true"><use href="#i-mic"/></svg></span><span><strong>Dictate a question</strong><small>Speak and edit your draft.</small></span><svg class="mode-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+          </button>
+          <button type="button" class="mode-card" data-mode="video">
+            <span class="mode-icon"><svg aria-hidden="true"><use href="#i-video"/></svg></span><span><strong>Analyze a video</strong><small>Ask about a short MP4 clip.</small></span><svg class="mode-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
           </button>
         </div>
-      </div>
+      </section>
+    </template>
+
+    <section class="input-area" aria-label="Compose a message">
+      <p id="composerStatus" class="composer-status" role="status" hidden></p>
+      <form id="composer" class="composer">
+        <div id="attachmentPreview" class="attachment-panel" hidden>
+          <p id="attachmentCount" class="attachment-count" role="status"></p>
+          <ul id="attachmentList" class="attachment-list" aria-label="Files attached to draft"></ul>
+        </div>
+        <label for="chatInput" class="sr-only">Message FIS</label>
+        <textarea id="chatInput" rows="2" dir="auto" maxlength="16000" placeholder="Ask a question or add something to study…"></textarea>
+        <div class="composer-toolbar">
+          <div class="composer-actions">
+            <button id="attachBtn" class="tool-button" type="button" title="Attach an image or PDF"><svg aria-hidden="true"><use href="#i-clip"/></svg><span>Attach</span></button>
+            <button id="voiceBtn" class="tool-button" type="button"><svg aria-hidden="true"><use href="#i-mic"/></svg><span>Voice</span></button>
+            <button id="videoBtn" class="tool-button" type="button"><svg aria-hidden="true"><use href="#i-video"/></svg><span>Video</span></button>
+            <button id="studyToolsBtn" class="tool-button study-tools-button" type="button" aria-label="Study tools" title="Study tools"><svg aria-hidden="true"><use href="#i-tools"/></svg><span>Tools</span></button>
+          </div>
+          <button id="sendBtn" class="send-btn" type="submit" disabled><span>Send</span><svg aria-hidden="true"><use href="#i-up"/></svg></button>
+        </div>
+        <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple hidden>
+        <input id="videoInput" type="file" accept="video/mp4,.mp4" multiple hidden>
+      </form>
+      <p class="study-note">FIS can make mistakes. Check important information.</p>
+    </section>
+  </main>
+
+  <dialog id="settingsPanel" aria-labelledby="settingsTitle">
+    <div class="dialog-heading"><h2 id="settingsTitle">Model settings</h2><button class="icon-btn" data-close type="button" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <label for="speechModel">Read-aloud model</label>
+    <div class="combobox">
+      <input id="speechModel" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="Loading models…" disabled>
+      <button type="button" tabindex="-1" aria-label="Show speech models" disabled><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
+    <div class="settings-group"><label for="temperatureSlider">Temperature <output id="tempVal">0.7</output></label><input type="range" id="temperatureSlider" min="0" max="2" step="0.1" value="0.7"></div>
+    <div class="settings-group"><label for="topPSlider">Top P <output id="topPVal">1</output></label><input type="range" id="topPSlider" min="0.05" max="1" step="0.05" value="1"></div>
+    <div class="settings-group"><label for="maxTokensSlider">Max response tokens <output id="maxTokensVal">2048</output></label><input type="range" id="maxTokensSlider" min="256" max="4096" step="256" value="2048"></div>
+  </dialog>
 
-    <!-- ─── VIDEO GENERATION MODAL ──────────────────────────── -->
-    <div class="modal-overlay" id="videoModal">
-      <div class="modal">
-        <div class="modal-header">
-          <h3>Generate Video</h3>
-          <button class="icon-btn" id="videoModalClose">&times;</button>
-        </div>
-        <div class="modal-body">
-          <label class="modal-label">Select Avatar</label>
-          <div class="avatar-grid" id="avatarGrid">
-            <div class="avatar-card selected" data-avatar="professional">
-              <img src="img/avatars/professional.png" alt="Professional" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#6366f1,#8b5cf6)">👤</div>
-              <span>Professional</span>
-            </div>
-            <div class="avatar-card" data-avatar="casual">
-              <img src="img/avatars/casual.png" alt="Casual" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#ec4899,#f43f5e)">🧑</div>
-              <span>Casual</span>
-            </div>
-            <div class="avatar-card" data-avatar="cartoon">
-              <img src="img/avatars/cartoon.png" alt="Cartoon" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#f59e0b,#ef4444)">🤖</div>
-              <span>Cartoon</span>
-            </div>
-            <div class="avatar-card" data-avatar="anime">
-              <img src="img/avatars/anime.png" alt="Anime" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#14b8a6,#06b6d4)">🎭</div>
-              <span>Anime</span>
-            </div>
-            <div class="avatar-card" data-avatar="realistic">
-              <img src="img/avatars/realistic.png" alt="Realistic" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#a855f7,#6366f1)">🧔</div>
-              <span>Realistic</span>
-            </div>
-            <div class="avatar-card" data-avatar="minimal">
-              <img src="img/avatars/minimal.png" alt="Minimal" class="avatar-img"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="avatar-placeholder" style="background:linear-gradient(135deg,#22c55e,#10b981)">😊</div>
-              <span>Minimal</span>
-            </div>
-          </div>
-          <label class="modal-label">Video Quality</label>
-          <div class="api-type-selector">
-            <label class="api-type-option">
-              <input type="radio" name="apiType" value="clips" checked />
-              <div class="api-type-card">
-                <div class="api-type-title">🎬 Full-HD (Clips)</div>
-                <div class="api-type-desc">High-quality 1080p with body movements • 15-45s processing</div>
-              </div>
-            </label>
-            <label class="api-type-option">
-              <input type="radio" name="apiType" value="expressives" />
-              <div class="api-type-card">
-                <div class="api-type-title">🎭 Expressive (V4)</div>
-                <div class="api-type-desc">Emotional avatars with sentiments • 1-5min processing</div>
-              </div>
-            </label>
-          </div>
-
-          <div id="sentimentSelector" class="sentiment-selector" style="display:none">
-            <label class="modal-label">Emotion/Sentiment</label>
-            <select id="sentimentSelect" class="modal-select">
-              <option value="professional">Professional</option>
-              <option value="empathetic">Empathetic</option>
-              <option value="excited">Excited</option>
-              <option value="friendly">Friendly</option>
-              <option value="serious">Serious</option>
-              <option value="calm">Calm</option>
-            </select>
-          </div>
-
-          <label class="modal-label" for="docUpload">Upload PDF lecture/lesson</label>
-          <div class="file-drop-area" id="fileDropArea">
-            <span class="file-icon">📄</span>
-            <span class="file-msg">Drag & drop or click to upload PDF</span>
-            <span class="file-sub">Max 10MB • Text will be summarized or explained</span>
-            <input type="file" id="docUpload" accept="application/pdf" class="file-input" />
-          </div>
-          <div id="fileSelectedName" class="file-selected-name" style="display:none"></div>
-
-          <label class="modal-label" for="videoCategory">Content Style</label>
-          <select id="videoCategory" class="modal-select">
-            <option value="summarize">Summarize</option>
-            <option value="explanation">Explanation</option>
-          </select>
-
-          <div id="videoResult" class="video-result" style="display:none"></div>
-        </div>
-
-        <div class="modal-footer">
-          <button class="btn-secondary" id="videoModalCancel">Cancel</button>
-          <button class="btn-primary" id="videoGenerate">Generate Video</button>
-        </div>
-      </div>
+  <dialog id="voiceDialog" aria-labelledby="voiceTitle">
+    <div class="dialog-heading"><h2 id="voiceTitle">Dictate a question</h2><button class="icon-btn" data-close type="button" aria-label="Close voice dictation"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p>Dictation stays on this device. Review what you said before adding it to your message.</p>
+    <label for="voiceLanguage">Dictation language</label>
+    <div class="combobox">
+      <input id="voiceLanguage" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false">
+      <button type="button" tabindex="-1" aria-label="Show dictation languages"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
+    <label for="voiceDraft">Transcript</label>
+    <textarea id="voiceDraft" rows="4" dir="auto" placeholder="Your words will appear here."></textarea>
+    <p id="voiceStatus" class="dialog-status" role="status">Ready to check local dictation.</p>
+    <div class="dialog-actions">
+      <button id="voiceStart" class="tool-button outlined" type="button"><svg aria-hidden="true"><use href="#i-mic"/></svg><span>Start dictation</span></button>
+      <button id="voiceApply" class="send-btn" type="button" disabled>Use transcript</button>
+    </div>
+  </dialog>
 
-    <script src="app.js"></script>
-  </body>
-
+  <dialog id="studyTools" aria-labelledby="studyToolsTitle">
+    <div class="dialog-heading"><h2 id="studyToolsTitle">Study tools</h2><button class="icon-btn" data-close type="button" aria-label="Close study tools"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <fieldset class="study-mode">
+      <legend class="sr-only">Choose a study tool</legend>
+      <label><input type="radio" name="studyMode" value="image" checked> Create image</label>
+      <label><input type="radio" name="studyMode" value="check"> Check answer</label>
+      <label><input type="radio" name="studyMode" value="notes"> Search notes</label>
+    </fieldset>
+    <form id="studyForm">
+      <label for="studyModel" id="studyModelLabel">Image model</label>
+      <div class="combobox">
+        <input id="studyModel" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" disabled>
+        <button type="button" tabindex="-1" aria-label="Show study tool models" disabled><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div data-study-fields="image">
+        <label for="imagePrompt">Describe your study illustration</label>
+        <textarea id="imagePrompt" name="prompt" rows="3" maxlength="2000" placeholder="A cross-section of a leaf showing its layers"></textarea>
+      </div>
+      <div data-study-fields="check" hidden>
+        <label for="studyQuestion">Question</label>
+        <textarea id="studyQuestion" name="question" rows="2" maxlength="2000"></textarea>
+        <label for="studyAnswer">Your answer</label>
+        <textarea id="studyAnswer" name="answer" rows="3" maxlength="4000"></textarea>
+        <label for="studyReference">Reference answer (optional)</label>
+        <textarea id="studyReference" name="reference" rows="2" maxlength="4000"></textarea>
+      </div>
+      <div data-study-fields="notes" hidden>
+        <label for="notesQuery">What are you looking for?</label>
+        <input id="notesQuery" name="query" class="study-input" maxlength="1000">
+        <label for="studyNotes">Paste your notes</label>
+        <textarea id="studyNotes" name="notes" rows="5" maxlength="16000" placeholder="Put each topic or passage on a new line."></textarea>
+        <label class="study-check"><input id="rerankNotes" name="rerank" type="checkbox" checked> Refine with Nemotron Rerank</label>
+      </div>
+      <p id="studyStatus" class="dialog-status" role="status"></p>
+      <div class="dialog-actions"><button id="studySubmit" class="send-btn" type="submit">Create image</button></div>
+    </form>
+    <div id="studyResult" class="study-result" hidden></div>
+  </dialog>
+</body>
 </html>
