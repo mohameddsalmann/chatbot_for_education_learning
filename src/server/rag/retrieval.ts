@@ -12,7 +12,7 @@ export interface CourseSource {
 }
 
 type RankedSource = CourseSource & { contentHash: string; ordinal: number; processingVersion: number; chunkStrategy: string };
-type Embed = (inputs: string[], model?: string) => Promise<{ model: string; vectors: number[][] }>;
+type Embed = ((inputs: string[], model?: string) => Promise<{ model: string; vectors: number[][] }>) & { rerank?: Rerank };
 type Rerank = (query: string, candidates: string[]) => Promise<number[]>;
 const ORACLE_LIMIT = 18;
 export const SOURCE_LIMIT = 6;
@@ -204,9 +204,10 @@ export async function retrieveCourseSources(
   }
   const lexical = semantic.length || hasLexicalSupport(terms, keyword) ? keyword : [];
   let candidates = uniqueContent(reciprocalRank([semantic, lexical])).slice(0, 10);
-  if (options.evaluationRerank && semantic.length && lexical.length && candidates.length >= 6 && semantic[0]?.id !== lexical[0]?.id) {
+  const reranker = options.evaluationRerank ?? embed.rerank;
+  if (reranker && semantic.length && lexical.length && candidates.length >= 2 && semantic[0]?.id !== lexical[0]?.id) {
     try {
-      const indices = await options.evaluationRerank(query, candidates.map(({ text }) => text));
+      const indices = await reranker(query, candidates.map(({ text }) => text));
       if (indices.length && new Set(indices).size === indices.length && indices.every((index) => Number.isInteger(index) && candidates[index])) {
         const visited = new Set(indices);
         candidates = [...indices.map((index) => candidates[index]), ...candidates.filter((_, index) => !visited.has(index))];

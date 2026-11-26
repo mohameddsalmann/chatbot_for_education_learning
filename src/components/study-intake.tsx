@@ -59,7 +59,7 @@ export function StudyIntake({ lang }: { lang: Language }) {
     </header>
     <form className="card stack" onSubmit={submit}>
       <PdfUploadSelection language={lang} upload={upload} />
-      {created && !courseId ? <p role="status">{t("Course created", "تم إنشاء الدورة")} · <b dir="auto">{created.title}</b></p> : !upload.busy && <details>
+      {created && !courseId ? <p role="status">{t("Course created", "تم إنشاء الدورة")} · <b dir="auto">{created.title}</b></p> : !upload.busy && <details className="study-disclosure">
         <summary>{t("Choose or name a course", "اختر دورة أو سمِّها")}</summary>
         <div className="stack mt-3">
           {!!data?.courses.length && <Combobox label={t("Destination course", "الدورة المستهدفة")} value={courseId}

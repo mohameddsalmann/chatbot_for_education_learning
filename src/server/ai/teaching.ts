@@ -4,6 +4,7 @@ import {
 } from "@/lib/teaching-content";
 import type { Language } from "./errors";
 import type { SourceCitation } from "./services";
+import type { WebSource } from "./web-search";
 
 const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/gu, " ").trim();
 
@@ -88,6 +89,19 @@ export function sourceMeasurementAnswer(sources: Map<string, SourceCitation>, la
     return { answer: formatTeachingAnswer(`${intro} [${label}].`, [chart]), citations: [source] };
   }
   return null;
+}
+
+export function resolveWebSources(answer: string, webSources: WebSource[]): WebSource[] {
+  if (!webSources.length) return [];
+  const byLabel = new Map(webSources.map((source) => [source.label, source]));
+  const plain = plainTeachingAnswer(answer);
+  const citedLabels = [...new Set([...plain.matchAll(/\[(W\d+)\]/g)].map((match) => match[1]))];
+  const cited = citedLabels.flatMap((label) => byLabel.get(label) ?? []);
+  if (cited.length) return cited;
+  // Surface top verified educational & visual cards even when a model summarizes without explicit [W#] tags.
+  const visual = webSources.filter((source) => Boolean(source.imageUrl));
+  const articles = webSources.filter((source) => !source.imageUrl);
+  return [...articles.slice(0, 2), ...visual.slice(0, 2)].slice(0, 4);
 }
 
 export function prepareTeachingAnswer(answer: string, sources: Map<string, SourceCitation>, language: Language, visualRequested: boolean, question = "") {

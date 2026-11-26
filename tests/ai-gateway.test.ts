@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiError, publicAiError } from "../src/server/ai/errors";
 import { FreeAiGateway, OpenRouterProvider, freeRouting, getOpenRouterKey, type ProviderCooldown } from "../src/server/ai/gateway";
 import { OpenRouterRegistry, hasKnownModel, readFreeModels } from "../src/server/ai/registry";
+import { speechTeachingText } from "../src/lib/teaching-content";
 import type { AiModel, InferenceProvider } from "../src/server/ai/provider";
 import { readChatEvents, sourceContext, validatedCitations } from "../src/server/ai/services";
 
@@ -29,6 +30,21 @@ describe("verified free model registry", () => {
     ] };
     expect(readFreeModels(data, "chat", Date.parse("2026-11-19"))).toMatchObject([
       { id: primaryId, media: ["image", "video"], cost: "free", structured: true, contextLength: 8192 },
+    ]);
+  });
+
+  it("discovers Ant Digital decision and Nvidia Super VL multimodal free models", () => {
+    const decisionModel = {
+      id: "antdigital/lingdt-decision-fast-1.0:free", name: "Ant Digital: LingDT Decision Fast 1.0 (free)",
+      architecture: { input_modalities: ["text"], output_modalities: ["decisions"] },
+      pricing: { prompt: "0", completion: "0" }, endpoints: ["/api/alpha/decisions", "/api/alpha/extractions"],
+    };
+    const superVl = liveModel(nvidiaId);
+    expect(readFreeModels({ data: [decisionModel] }, "decision")).toMatchObject([
+      { id: "antdigital/lingdt-decision-fast-1.0:free", kind: "decision", cost: "free" },
+    ]);
+    expect(readFreeModels({ data: [superVl] }, "chat")).toMatchObject([
+      { id: nvidiaId, media: ["image", "video"], cost: "free", structured: true },
     ]);
   });
 
@@ -253,5 +269,15 @@ describe("chat streaming and citation semantics", () => {
     const contexts = sourceContext([source]);
     expect(validatedCitations("This cites [S1], [S3] and repeats [S1].", contexts.sourceByLabel)).toEqual([source]);
     expect(validatedCitations("There are no cited excerpts.", contexts.sourceByLabel)).toEqual([]);
+  });
+
+  it("strips citation brackets and Markdown markers from text sent to speech synthesis", () => {
+    const clean = speechTeachingText("### Hooke's Law [S1]\n\nForce equals **$k x$** [W1].\n\n| Load | Extension |\n| --- | --- |\n| 1 N | 2 cm |");
+    expect(clean).not.toContain("[S1]");
+    expect(clean).not.toContain("[W1]");
+    expect(clean).not.toContain("###");
+    expect(clean).not.toContain("---");
+    expect(clean).toContain("Hooke's Law");
+    expect(clean).toContain("Force equals k x");
   });
 });

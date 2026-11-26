@@ -1,13 +1,15 @@
 "use client";
 
+import { Check, Copy } from "lucide-react";
 import Link from "next/link";
-import { useId, useState, type ReactNode } from "react";
+import { isValidElement, useId, useState, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { mermaidGraph, splitTeachingAnswer, type TeachingBlock, type TeachingGraph, type TeachingGrounding } from "@/lib/teaching-content";
-import { sourceHref, type SourceCitation, type StudyLanguage } from "./client";
+import { sourceHref, type SourceCitation, type StudyLanguage, type WebSource } from "./client";
 import styles from "./teaching.module.css";
 
 type VisualBlock = Extract<TeachingBlock, { grounding: TeachingGrounding }>;
@@ -26,30 +28,72 @@ export function CitationLink({ source, onSourceOpen, className, children }: {
   }}>{children}</Link>;
 }
 
-function replyMarkdown(sources: Map<string, SourceCitation>, onSourceOpen?: SourceOpen) {
+function extractText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return extractText(node.props.children);
+  return "";
+}
+
+function CodeBlock({ children, ar }: { children: ReactNode; ar: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const code = extractText(children).replace(/\n$/, "");
+  const className = isValidElement<{ className?: string }>(children) ? children.props.className ?? "" : "";
+  const langMatch = /language-([a-z0-9_+-]+)/i.exec(className);
+  const language = langMatch?.[1] ?? "code";
+  return <div className={styles.codeWrap}>
+    <div className={styles.codeHeader}>
+      <span className={styles.meta}>{language}</span>
+      <button type="button" className={styles.codeCopy} onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(code);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        } catch { /* Clipboard optional */ }
+      }}>
+        {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        {copied ? (ar ? "تم النسخ" : "Copied") : (ar ? "نسخ" : "Copy")}
+      </button>
+    </div>
+    <pre>{children}</pre>
+  </div>;
+}
+
+function replyMarkdown(sources: Map<string, SourceCitation>, webSources: Map<string, WebSource>, ar: boolean, onSourceOpen?: SourceOpen) {
   function inline(children: ReactNode): ReactNode {
     if (Array.isArray(children)) return children.map(inline);
     if (typeof children !== "string") return children;
-    const fragments = children.split(/(\[S\d+\])/g);
+    const fragments = children.split(/(\[(?:S|W)\d+\])/g);
     if (fragments.length === 1) return children;
     return fragments.map((fragment, index) => {
-      const source = index % 2 ? sources.get(fragment.slice(1, -1)) : undefined;
-      return source ? <CitationLink key={index} source={source} onSourceOpen={onSourceOpen}>{fragment}</CitationLink> : index % 2 ? "" : fragment;
+      if (index % 2 === 0) return fragment;
+      const key = fragment.slice(1, -1);
+      if (key.startsWith("S")) {
+        const source = sources.get(key);
+        return source ? <CitationLink key={index} source={source} onSourceOpen={onSourceOpen}>{fragment}</CitationLink> : "";
+      }
+      const web = webSources.get(key);
+      return web ? <a key={index} href={web.url} target="_blank" rel="noopener noreferrer" className={styles.webBadge} title={web.title}>{fragment}</a> : "";
     });
   }
   const components: Components = {
     p: ({ children }) => <p>{inline(children)}</p>,
     li: ({ children }) => <li>{inline(children)}</li>,
+    td: ({ children }) => <td>{inline(children)}</td>,
+    th: ({ children }) => <th>{inline(children)}</th>,
     strong: ({ children }) => <strong>{inline(children)}</strong>,
     em: ({ children }) => <em>{inline(children)}</em>,
     h1: ({ children }) => <h3>{inline(children)}</h3>,
     h2: ({ children }) => <h3>{inline(children)}</h3>,
     h3: ({ children }) => <h3>{inline(children)}</h3>,
     h4: ({ children }) => <h4>{inline(children)}</h4>,
+    table: ({ children }) => <div className={styles.tableWrap} tabIndex={0}><table>{children}</table></div>,
+    pre: ({ children }) => <CodeBlock ar={ar}>{children}</CodeBlock>,
+    a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{inline(children)}</a>,
   };
   return function renderMarkdown(content: string) {
     return <Markdown skipHtml disallowedElements={["img"]} components={components}
-      remarkPlugins={[remarkMath]} rehypePlugins={[[rehypeKatex, mathOptions]]}>{content}</Markdown>;
+      remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, mathOptions]]}>{content}</Markdown>;
   };
 }
 
@@ -123,8 +167,8 @@ function StudyVisual({ block, language, source, onSourceOpen }: { block: VisualB
   return <figure className={styles.visual}>
     <figcaption><strong>{block.title}</strong>
       <p>{block.description}</p>
-      {source ? <CitationLink source={source} onSourceOpen={onSourceOpen}>{ar ? "راجع المصدر" : "View source"} · {ar ? "صفحة" : "Page"} {source.page}</CitationLink>
-        : <span className={styles.meta}>{ar ? "مثال توضيحي" : "Illustrative example"}</span>}
+      {source ? <CitationLink source={source} onSourceOpen={onSourceOpen}>{ar ? "مصدر PDF · راجع الصفحة" : "PDF Source · View page"} {source.page}</CitationLink>
+        : <span className={styles.meta}>{ar ? "رسم مولّد توضيحي" : "Generated visual · Illustrative"}</span>}
     </figcaption>
     {graph && <FlowDiagram graph={graph} ar={ar} />}
     {block.type === "chart" && <DataChart block={block} language={language} />}
@@ -137,14 +181,15 @@ function StudyVisual({ block, language, source, onSourceOpen }: { block: VisualB
   </figure>;
 }
 
-export function TeachingReply({ content, citations, language, onSourceOpen, renderIllustration }: {
-  content: string; citations?: SourceCitation[]; language: StudyLanguage; onSourceOpen?: SourceOpen;
+export function TeachingReply({ content, citations, webSources: externalSources, language, streaming = false, onSourceOpen, renderIllustration }: {
+  content: string; citations?: SourceCitation[]; webSources?: WebSource[]; language: StudyLanguage; streaming?: boolean; onSourceOpen?: SourceOpen;
   renderIllustration?: (block: Illustration, index: number) => ReactNode;
 }) {
-  const { markdown, blocks } = splitTeachingAnswer(content);
+  const { markdown, blocks } = splitTeachingAnswer(content, streaming);
   const sources = new Map((citations ?? []).flatMap((source) => source.label ? [[source.label, source] as const] : []));
-  const format = replyMarkdown(sources, onSourceOpen);
+  const webMap = new Map((externalSources ?? []).map((source) => [source.label, source] as const));
   const ar = language === "ar";
+  const format = replyMarkdown(sources, webMap, ar, onSourceOpen);
   function list(items: string[], numbered: boolean) {
     const List = numbered ? "ol" : "ul";
     return <List>{items.map((item, index) => <li key={index}>{format(item)}</li>)}</List>;
@@ -160,7 +205,7 @@ export function TeachingReply({ content, citations, language, onSourceOpen, rend
         {block.explanation && format(block.explanation)}
         {block.steps?.length ? list(block.steps, true) : null}
       </div>;
-      case "code_example": return <div><span className={styles.meta}>{block.language}</span><pre><code>{block.code}</code></pre>{block.explanation && format(block.explanation)}</div>;
+      case "code_example": return <div><CodeBlock ar={ar}><code className={"language-" + block.language}>{block.code}</code></CodeBlock>{block.explanation && format(block.explanation)}</div>;
       case "worked_example": return <section className={styles.visual}><h3>{block.title}</h3>{format(block.problem)}{list(block.steps, true)}</section>;
       case "practice_question": return <section className={styles.visual}>
         <h3>{ar ? "جرّب بنفسك" : "Try it yourself"}</h3>{format(block.question)}

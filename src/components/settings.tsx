@@ -67,7 +67,7 @@ function preferenceCookie(name: string, value: string) {
   document.cookie = name+"="+encodeURIComponent(value)+"; path=/; max-age=31536000; samesite=lax"+(location.protocol==="https:" ? "; secure" : "");
 }
 
-export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
+export function Settings({ lang, theme, resetToken }: { lang: Language; theme: Theme; resetToken?: string }) {
   const t = (en: string, ar: string) => tr(lang,en,ar);
   const { ensureGuest, personalKey, setPersonalKey, preferences, setPreferences } = useStudySession();
   const router = useRouter();
@@ -79,11 +79,16 @@ export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  const [accountMode, setAccountMode] = useState<"signup"|"signin">("signup");
+  const [accountMode, setAccountMode] = useState<"signup"|"signin"|"reset">(resetToken ? "signin" : "signup");
+  const [activeResetToken, setActiveResetToken] = useState(resetToken || "");
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const personal = Boolean(personalKey);
   const sessionUserId = session?.user.id;
   const usage = usageSnapshot?.userId === sessionUserId ? usageSnapshot?.result : undefined;
+
+  useEffect(() => {
+    if (resetToken) window.history.replaceState(null, "", "/settings");
+  }, [resetToken]);
 
   useEffect(() => {
     if (!advanced) return;
@@ -112,8 +117,18 @@ export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
       setError(t("Enter a valid OpenRouter API key format.", "أدخل مفتاح OpenRouter بالتنسيق الصحيح."));
       return;
     }
-    if (preferences.model && !catalog?.models.some((model) => model.id === preferences.model && model.gateway === "openrouter")) {
-      pref("model", undefined);
+    const allowed = new Set((catalog?.models || []).filter((model) => model.gateway === "openrouter").map((model) => model.id));
+    if (catalog && (preferences.model && !allowed.has(preferences.model)
+      || preferences.voiceModel && !allowed.has(preferences.voiceModel)
+      || preferences.imageModel && !allowed.has(preferences.imageModel)
+      || preferences.embeddingModel && !allowed.has(preferences.embeddingModel))) {
+      setPreferences({
+        ...preferences,
+        model: preferences.model && allowed.has(preferences.model) ? preferences.model : undefined,
+        voiceModel: preferences.voiceModel && allowed.has(preferences.voiceModel) ? preferences.voiceModel : undefined,
+        imageModel: preferences.imageModel && allowed.has(preferences.imageModel) ? preferences.imageModel : undefined,
+        embeddingModel: preferences.embeddingModel && allowed.has(preferences.embeddingModel) ? preferences.embeddingModel : undefined,
+      });
     }
     setPersonalKey(key);
     form.reset();
@@ -124,14 +139,39 @@ export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
   async function account(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const email = String(fields.get("email")), password = String(fields.get("password"));
+    const email = String(fields.get("email") || "").trim();
+    const password = String(fields.get("password") || "");
     setError(""); setNotice(""); setBusy(true);
     try {
+      if (accountMode === "reset") {
+        await api("/api/auth/request-password-reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, redirectTo: `${location.origin}/settings` }),
+        });
+        setNotice(t("If an account matches that email, a password reset link has been sent.", "إذا كان هناك حساب مرتبط بهذا البريد، فقد أُرسل رابط إعادة تعيين كلمة المرور."));
+        return;
+      }
       const result = accountMode==="signup" ? await authClient.signUp.email({ name:String(fields.get("name")),email,password })
         : await authClient.signIn.email({email,password});
       if (result.error) throw new Error(result.error.message || t("Could not sign in.","تعذّر تسجيل الدخول."));
       await refetch(); router.refresh();
       setNotice(t("Your account is active.","حسابك مفعّل."));
+    } catch (err) { report(err); }
+    finally { setBusy(false); }
+  }
+
+  async function completePasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const newPassword = String(new FormData(event.currentTarget).get("newPassword") || "");
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const result = await authClient.resetPassword({ newPassword, token: activeResetToken });
+      if (result.error) throw new Error(result.error.message || t("Could not reset your password.", "تعذّرت إعادة تعيين كلمة المرور."));
+      setActiveResetToken("");
+      setAccountMode("signin");
+      router.replace("/settings");
+      setNotice(t("Password updated. You can now sign in with your new password.", "تم تحديث كلمة المرور. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة."));
     } catch (err) { report(err); }
     finally { setBusy(false); }
   }
@@ -182,13 +222,24 @@ export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
       {session?.user && <p className="status-box">{("isAnonymous" in session.user && session.user.isAnonymous) ? t("Guest session is active on this browser.","جلسة الضيف نشطة على هذا المتصفح.") : session.user.email}</p>}
       {(!session?.user || ("isAnonymous" in session.user && session.user.isAnonymous)) && <>
         {!session?.user && <div className="row"><Button variant="secondary" disabled={busy} onClick={async()=>{setError("");try{await ensureGuest();await refetch();}catch(err){report(err);}}}>{t("Start guest session","ابدأ جلسة ضيف")}</Button><Link className="text-link" href="/courses/sample">{t("Browse the sample","تصفح النموذج")}</Link></div>}
-        <form className="stack" onSubmit={account}>
+        {activeResetToken ? <form className="stack" onSubmit={completePasswordReset}>
+          <p className="muted">{t("Enter a new password of at least 12 characters.", "أدخل كلمة مرور جديدة من ١٢ حرفاً على الأقل.")}</p>
+          <label className="field">{t("New password", "كلمة المرور الجديدة")}<input name="newPassword" type="password" minLength={12} maxLength={128} required autoComplete="new-password" /></label>
+          <div className="row">
+            <Button type="submit" disabled={busy}>{t("Update password", "تحديث كلمة المرور")}</Button>
+            <Button type="button" variant="quiet" onClick={() => { setActiveResetToken(""); router.replace("/settings"); }}>{t("Cancel", "إلغاء")}</Button>
+          </div>
+        </form> : <form className="stack" onSubmit={account}>
           <div className="row"><Button type="button" variant={accountMode==="signup"?"primary":"secondary"} aria-pressed={accountMode==="signup"} onClick={()=>setAccountMode("signup")}>{t("Create account","إنشاء حساب")}</Button><Button type="button" variant={accountMode==="signin"?"primary":"secondary"} aria-pressed={accountMode==="signin"} onClick={()=>setAccountMode("signin")}>{t("Sign in","تسجيل الدخول")}</Button></div>
           {accountMode==="signup" && <label className="field">{t("Name","الاسم")}<input name="name" required maxLength={100} autoComplete="name" /></label>}
           <label className="field">{t("Email","البريد الإلكتروني")}<input name="email" type="email" required autoComplete="email" dir="ltr" /></label>
-          <label className="field">{t("Password","كلمة المرور")}<input name="password" type="password" minLength={accountMode==="signup" ? 12 : undefined} maxLength={128} required autoComplete={accountMode==="signup"?"new-password":"current-password"} /></label>
-          <div><Button type="submit" disabled={busy}>{t("Continue","متابعة")}</Button></div>
-        </form>
+          {accountMode !== "reset" && <label className="field">{t("Password","كلمة المرور")}<input name="password" type="password" minLength={accountMode==="signup" ? 12 : undefined} maxLength={128} required autoComplete={accountMode==="signup"?"new-password":"current-password"} /></label>}
+          <div className="row">
+            <Button type="submit" disabled={busy}>{accountMode === "reset" ? t("Send reset link", "أرسل رابط الاستعادة") : t("Continue","متابعة")}</Button>
+            {accountMode === "signin" && <Button type="button" variant="quiet" onClick={()=>{setError("");setNotice("");setAccountMode("reset");}}>{t("Forgot password?","نسيت كلمة المرور؟")}</Button>}
+            {accountMode === "reset" && <Button type="button" variant="quiet" onClick={()=>{setError("");setNotice("");setAccountMode("signin");}}>{t("Back to sign in","العودة لتسجيل الدخول")}</Button>}
+          </div>
+        </form>}
       </>}
       {session?.user && <div className="row">
         <Button variant="secondary" disabled={busy} onClick={()=>void exportData()}>{t("Export workspace data","تصدير بيانات مساحة العمل")}</Button>
@@ -207,15 +258,39 @@ export function Settings({ lang, theme }: { lang: Language; theme: Theme }) {
           : catalog?.status==="unavailable" ? t("No eligible free routes are available.","لا توجد مسارات مجانية مؤهلة.")
           : t("Checking free models…","جارٍ فحص النماذج المجانية…")}</p>
         {catalog?.providers && <dl className="plain-list">
-          {([ ["gemini", "Google Gemini"], ["groq", "GroqCloud"], ["openrouter", "OpenRouter"], ["xai", "xAI / Grok"] ] as const).map(([id, name]) =>
-            <div className="record" key={id}><dt>{name}</dt><dd>{providerStates[catalog.providers?.[id]?.status ?? ""] ?? t("Unknown", "غير معروف")}</dd></div>)}
+          {([
+            ["gemini", "Google Gemini", "GEMINI_PRIMARY_FREE_TIER_CONFIRMED=true"],
+            ["groq", "GroqCloud", "GROQ_FREE_PLAN_CONFIRMED=true"],
+            ["openrouter", "OpenRouter", "OPENROUTER_API_KEY"],
+            ["xai", "xAI / Grok", "XAI_INFERENCE_MODE"],
+          ] as const).map(([id, name, flag]) => {
+            const info = catalog.providers?.[id];
+            const state = providerStates[info?.status ?? ""] ?? t("Unknown", "غير معروف");
+            const note = info?.status === "disabled" && info?.credential === "verified"
+              ? ` · ${t("Key verified — set", "المفتاح صالح — اضبط")} ${flag}` : "";
+            return <div className="record" key={id}><dt>{name}</dt><dd>{state}{note}</dd></div>;
+          })}
         </dl>}
-        {usage && <ul className="plain-list">{([ ["chat", t("Tutor", "المعلّم")], ["quiz", t("Quick Quiz", "الاختبار السريع")], ["speech", t("Read aloud", "القراءة الصوتية")] ] as const).map(([kind, label]) =>
-          <li className="record" key={kind}><span>{label}</span><AiStatus status={usage.features[kind]} lang={lang} /></li>)}
+        {usage && <ul className="plain-list">
+          {([ ["chat", t("Tutor", "المعلّم")], ["quiz", t("Quick Quiz", "الاختبار السريع")], ["speech", t("Read aloud", "القراءة الصوتية")] ] as const).map(([kind, label]) =>
+            <li className="record" key={kind}><span>{label}</span><AiStatus status={usage.features[kind]} lang={lang} /></li>)}
+          {usage.specialistFeatures && ([
+            ["image", t("Illustrations", "الرسوم التوضيحية")],
+            ["embedding", t("Embeddings", "التضمين الدلالي")],
+            ["rerank", t("Search reranker", "إعادة الترتيب")],
+            ["decision", t("Answer checker", "التحقّق من الإجابات")],
+          ] as const).map(([kind, label]) =>
+            <li className="record" key={kind}><span>{label}</span><AiStatus status={usage.specialistFeatures![kind]} lang={lang} /></li>)}
         </ul>}
         {usage && <ProviderDiagnostics diagnostics={sessionUserId ? usage.diagnostics : undefined} lang={lang} />}
         <Combobox label={t("Chat model","نموذج المحادثة")} value={preferences.model || ""} options={list("chat")} onChange={(value)=>pref("model",value||undefined)} />
-        <Combobox label={t("Read-aloud model","نموذج القراءة الصوتية")} value={preferences.voiceModel || ""} options={list("speech")} onChange={(value)=>pref("voiceModel",value||undefined)} />
+        <div className="grid-2">
+          <Combobox label={t("Illustration model","نموذج الرسوم التوضيحية")} value={preferences.imageModel || ""} options={list("image")} onChange={(value)=>pref("imageModel",value||undefined)} />
+          <Combobox label={t("Read-aloud model","نموذج القراءة الصوتية")} value={preferences.voiceModel || ""} options={list("speech")} onChange={(value)=>pref("voiceModel",value||undefined)} />
+          <Combobox label={t("Embedding model","نموذج التضمين والبحث")} value={preferences.embeddingModel || ""} options={list("embedding")} onChange={(value)=>pref("embeddingModel",value||undefined)} />
+          <Combobox label={t("Rerank model","نموذج إعادة الترتيب")} value={preferences.rerankModel || ""} options={list("rerank")} onChange={(value)=>pref("rerankModel",value||undefined)} />
+        </div>
+        <Combobox label={t("Answer check model","نموذج التحقّق من الإجابات")} value={preferences.decisionModel || ""} options={list("decision")} onChange={(value)=>pref("decisionModel",value||undefined)} />
         <label className="field">{t("Temperature","معامل التنوّع")} · {preferences.temperature ?? .7}<input type="range" min={0} max={2} step={.1} value={preferences.temperature ?? .7} onChange={(event)=>pref("temperature",Number(event.target.value))} /></label>
         <label className="field">{t("Maximum response tokens","الحد الأقصى لرموز الإجابة")} · {preferences.maxTokens ?? 2048}<input type="range" min={256} max={4096} step={256} value={preferences.maxTokens ?? 2048} onChange={(event)=>pref("maxTokens",Number(event.target.value))} /></label>
         <form className="stack" onSubmit={usePersonalKey}>

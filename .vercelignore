@@ -1,6 +1,7 @@
 # Keep local credentials and persisted legacy jobs off the deployment upload.
 .env
 .env.*
+.neon
 /data/
 
 # The former Express app stays in the repository as a migration reference.

@@ -1,4 +1,4 @@
-import { routeAvailability, type AiDiagnostics, type AiFeature, type AiFeatureStatus, type AiStatusResponse } from "@/lib/ai-status";
+import { routeAvailability, type AiDiagnostics, type AiFeature, type AiFeatureStatus, type AiSpecialistFeature, type AiStatusResponse } from "@/lib/ai-status";
 import { gateway } from "@/server/ai/gateway";
 import type { AiErrorCode } from "@/server/ai/errors";
 import { actorProviderBudget, providerBudgetPolicy, studyActionPolicy } from "@/server/ai/usage";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 const dayMs = 86_400_000;
 const minuteMs = 60_000;
 const featureKinds = ["chat", "quiz", "speech"] as const;
+const specialistKinds = ["image", "embedding", "rerank", "decision"] as const;
 type Limits = AiDiagnostics["limits"];
 
 async function learnerLimits(actor: Actor | null, now: Date, day: Date, minute: Date) {
@@ -85,7 +86,7 @@ export async function GET(request: Request) {
     learnerLimits(actor, now, day, minute).catch(() => []),
   ]);
   const empty = (kind: string) => limits.some((limit) => limit.kind === kind && limit.remaining === 0);
-  function feature(kind: AiFeature): AiFeatureStatus {
+  function feature(kind: AiFeature | AiSpecialistFeature): AiFeatureStatus {
     if (empty(kind) || empty("workspace") || empty("actorDaily")) return { state: "daily_exhausted", retryAfter: dayWait };
     if (empty("actorMinute")) return { state: "busy", retryAfter: minuteWait };
     if (!catalog) return { state: "busy" };
@@ -102,7 +103,11 @@ export async function GET(request: Request) {
   }
   const detailed = query.get("diagnostics") === "1";
   const diagnostics = detailed && actor ? await diagnosticsFor(actor.id, limits).catch(() => null) : undefined;
-  const result: AiStatusResponse = { features: Object.fromEntries(featureKinds.map((kind) => [kind, feature(kind)])) as AiStatusResponse["features"],
-    diagnostics, catalog: detailed ? catalog ?? undefined : undefined };
+  const result: AiStatusResponse = {
+    features: Object.fromEntries(featureKinds.map((kind) => [kind, feature(kind)])) as AiStatusResponse["features"],
+    ...(detailed ? { specialistFeatures: Object.fromEntries(specialistKinds.map((kind) => [kind, feature(kind)])) as AiStatusResponse["specialistFeatures"] } : {}),
+    diagnostics,
+    catalog: detailed ? catalog ?? undefined : undefined,
+  };
   return Response.json(result, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
 }

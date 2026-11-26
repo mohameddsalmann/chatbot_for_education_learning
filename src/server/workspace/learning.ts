@@ -6,6 +6,36 @@ import { WorkspaceError } from "./errors";
 import { assessAnswer, revisionDue } from "./scoring";
 import { randomUUID } from "node:crypto";
 import { finishStudyAction, type StudyAction } from "../ai/usage";
+import type { WebSource } from "../ai/web-search";
+
+function isWebCitation(entry: unknown): entry is WebSource & { kind: "web" } {
+  return Boolean(entry && typeof entry === "object" && "kind" in entry && entry.kind === "web"
+    && "url" in entry && typeof entry.url === "string" && "title" in entry && typeof entry.title === "string");
+}
+
+function serializeStoredCitations(citations?: CourseSource[], webSources?: WebSource[]) {
+  const items = [
+    ...(citations ?? []).map((source) => ({ ...source })),
+    ...(webSources ?? []).map((source) => ({ kind: "web", ...source })),
+  ];
+  return items.length ? items : undefined;
+}
+
+function splitStoredCitations(raw: unknown): { citations: CourseSource[]; webSources: WebSource[] } {
+  if (!Array.isArray(raw)) return { citations: [], webSources: [] };
+  const citations: CourseSource[] = [];
+  const webSources: WebSource[] = [];
+  for (const item of raw) {
+    if (isWebCitation(item)) {
+      const { kind: _kind, ...web } = item;
+      void _kind;
+      webSources.push(web);
+    } else if (item && typeof item === "object" && "id" in item && "documentId" in item) {
+      citations.push(item as CourseSource);
+    }
+  }
+  return { citations, webSources };
+}
 
 const publicQuestions = {
   select: { id: true, prompt: true, type: true, options: true },
@@ -32,7 +62,7 @@ export async function contextualTutorSources(ownerId: string, courseId: string, 
     select: { content: true, citations: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
   if (!message || message.content.slice(0, 16_000).trim() !== priorReply || !Array.isArray(message.citations)) return [];
-  const ids = [...new Set(message.citations.flatMap((citation) => citation && typeof citation === "object" && "id" in citation
+  const ids = [...new Set(message.citations.flatMap((citation) => !isWebCitation(citation) && citation && typeof citation === "object" && "id" in citation
     && typeof citation.id === "string" ? [citation.id] : []))].slice(0, 6);
   if (!ids.length) return [];
   const chunks = await db.documentChunk.findMany({
@@ -53,15 +83,15 @@ export async function authorizeTopic(ownerId: string, courseId: string, topicId:
 }
 
 export async function saveTutorTurn(ownerId: string, input: {
-  courseId?: string; conversationId?: string; prompt: string; answer: string; model?: string; citations?: CourseSource[];
+  courseId?: string; conversationId?: string; prompt: string; answer: string; model?: string; citations?: CourseSource[]; webSources?: WebSource[];
 }, action?: StudyAction) {
-  const { courseId, conversationId, prompt, answer, model, citations } = input;
+  const { courseId, conversationId, prompt, answer, model, citations, webSources } = input;
   if (courseId) await assertOwnedCourse(ownerId, courseId);
   if (conversationId) await authorizeConversation(ownerId, conversationId, courseId);
   const assistantId = randomUUID();
   const messages: Prisma.MessageCreateWithoutConversationInput[] = [
     { role: "user", content: prompt },
-    { id: assistantId, role: "assistant", content: answer, model, citations: citations?.map((source) => ({ ...source })) },
+    { id: assistantId, role: "assistant", content: answer, model, citations: serializeStoredCitations(citations, webSources) },
   ];
   return database().$transaction(async (tx) => {
     await lockOwner(tx, ownerId);
@@ -99,7 +129,8 @@ export async function tutorReplyRecord(ownerId: string, id: string) {
     conversation: { ownerId, OR: [{ courseId: null }, { course: { deletionPending: false } }] } },
   select: { conversationId: true, content: true, citations: true } });
   if (!message) throw new WorkspaceError(404, "That tutor reply is unavailable.");
-  return message;
+  const { citations, webSources } = splitStoredCitations(message.citations);
+  return { conversationId: message.conversationId, content: message.content, citations, webSources };
 }
 
 export async function conversationRecord(ownerId: string, id: string) {
@@ -114,7 +145,17 @@ export async function conversationRecord(ownerId: string, id: string) {
     },
   });
   if (!conversation) throw new WorkspaceError(404, "That conversation is unavailable.");
-  return conversation;
+  return {
+    ...conversation,
+    messages: conversation.messages.map((message) => {
+      const { citations, webSources } = splitStoredCitations(message.citations);
+      return {
+        ...message,
+        citations: citations.length ? citations : null,
+        ...(webSources.length ? { webSources } : {}),
+      };
+    }),
+  };
 }
 
 type QuizInput = {

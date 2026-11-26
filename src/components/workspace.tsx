@@ -184,15 +184,49 @@ export function Progress({ lang }: { lang: Language }) {
   }, [hasResults]);
   const correct = data?.practiceTotals?.correct ?? 0;
   const total = data?.practiceTotals?.graded ?? 0;
-  const weak = (data?.progress || []).filter((topic)=>topic.total>0 && topic.correct/topic.total<.7);
+  const weak = (data?.progress || []).filter((topic) => topic.total > 0 && topic.correct / topic.total < 0.7)
+    .sort((a, b) => a.correct / a.total - b.correct / b.total);
   const graded = (data?.attempts || []).filter((attempt)=>attempt.total>0);
   const latest=graded[0], earliest=graded.at(-1);
   const change=latest && earliest && graded.length>1 ? Math.round((latest.score/latest.total-earliest.score/earliest.total)*100) : null;
+  const weakest = weak[0];
   return <div className="page-width content-page stack">
     <h1 className="page-title">{t("Learning progress","تقدّم التعلّم")}</h1>
-    <p className="muted">{t("Accuracy and topic coverage reflect saved practice. A reliable mastery estimate requires more evidence across questions and sessions.","تعكس الدقة وتغطية الموضوعات التدريب المحفوظ. يتطلّب تقدير الإتقان الموثوق أدلة إضافية عبر أسئلة وجلسات متعددة.")}</p>
+    <p className="muted">{t("Accuracy and topic coverage reflect saved practice. Mastery badges combine recorded accuracy with completed attempts.","تعكس الدقة وتغطية الموضوعات التدريب المحفوظ. تجمع شارات الإتقان بين الدقة المسجّلة وعدد المحاولات المكتملة.")}</p>
     {status === "unavailable" && <p className="status-box" role="status">{t("Saved progress is currently unavailable.","التقدّم المحفوظ غير متاح حالياً.")}</p>}
-    <div className="grid-3">
+    {status !== "loading" && <section className="card split" aria-label={t("Recommended next step", "الخطوة التالية المقترحة")}>
+      {weakest ? <>
+        <div className="stack">
+          <span className="eyebrow">{t("Recommended next step", "الخطوة التالية المقترحة")}</span>
+          <h2 className="section-title" dir="auto">{t(`Revisit ${weakest.title} (${Math.round((weakest.correct / weakest.total) * 100)}%)`, `راجع ${weakest.title} (${Math.round((weakest.correct / weakest.total) * 100)}٪)`)}</h2>
+          <p className="muted">{t("This topic has the lowest recorded accuracy. Practice a few targeted questions or ask the tutor for a step-by-step refresher.", "هذا الموضوع هو الأقل دقة حالياً. تدرّب على أسئلة مركّزة أو اطلب شرحاً مبسّطاً خطوة بخطوة من المعلّم.")}</p>
+        </div>
+        <div className="row">
+          <Button asChild><Link href={"/practice?" + new URLSearchParams({ course: weakest.courseId, topic: weakest.topicId })}>{t("Practice weakest topic", "تدرّب على الموضوع الأضعف")}</Link></Button>
+          <Button variant="secondary" asChild><Link href={"/chat?" + new URLSearchParams({ course: weakest.courseId, prompt: t(`Explain ${weakest.title} step by step with a simple example and cite my PDF.`, `اشرح ${weakest.title} خطوة بخطوة مع مثال بسيط واستشهد بملفي.`) })}>{t("Explain with AI Tutor", "اشرح مع المعلّم الذكي")}</Link></Button>
+        </div>
+      </> : !hasResults ? <>
+        <div className="stack">
+          <span className="eyebrow">{t("Recommended next step", "الخطوة التالية المقترحة")}</span>
+          <h2 className="section-title">{t("Start with a PDF or sample quiz", "ابدأ بملف PDF أو باختبار نموذجي")}</h2>
+          <p className="muted">{t("Upload a lecture PDF or try the prepared sample quiz to unlock personalized study recommendations.", "ارفع محاضرة PDF أو جرّب الاختبار النموذجي لتفعيل توصيات المذاكرة المخصّصة.")}</p>
+        </div>
+        <div className="row">
+          <Button asChild><Link href="/study">{t("Study a document", "ادرس مستنداً")}</Link></Button>
+          <Button variant="secondary" asChild><Link href="/practice?sample=1">{t("Try sample quiz", "جرّب الاختبار النموذجي")}</Link></Button>
+        </div>
+      </> : <>
+        <div className="stack">
+          <span className="eyebrow">{t("Recommended next step", "الخطوة التالية المقترحة")}</span>
+          <h2 className="section-title">{t("Strong momentum across practiced topics", "تقدّم ممتاز عبر الموضوعات المتدرّب عليها")}</h2>
+          <p className="muted">{t("All practiced topics are at 70% accuracy or above. Take another Quick Quiz to build long-term mastery.", "جميع الموضوعات المتدرّب عليها بدقة ٧٠٪ أو أعلى. خُض اختباراً سريعاً آخر لتعزيز الإتقان.")}</p>
+        </div>
+        <div className="row">
+          <Button variant="secondary" asChild><Link href="/practice">{t("Take another Quick Quiz", "خُض اختباراً سريعاً آخر")}</Link></Button>
+        </div>
+      </>}
+    </section>}
+    <div className="grid-4">
       {[ [t("Quiz attempts","محاولات الاختبار"),data?.practiceTotals?.attempts],
         [t("Recorded accuracy","دقة الإجابات المسجّلة"),total ? Math.round(correct/total*100)+"%" : undefined],
         [t("Topics practiced","الموضوعات المتدرّب عليها"),data?.practiceTotals?.practicedTopics],
@@ -201,11 +235,18 @@ export function Progress({ lang }: { lang: Language }) {
     </div>
     <div className="grid-2">
       <section className="card stack"><h2 className="section-title">{t("Topic performance","الأداء حسب الموضوع")}</h2>
-        {data?.progress.length ? <ul className="plain-list">{data.progress.map((record)=><li key={record.id} className="record"><span>{record.title}</span><span>{record.correct} / {record.total}</span></li>)}</ul> : <p className="muted">{t("Finish a topic quiz to start tracking results.","أكمل اختبار موضوع لبدء تتبّع النتائج.")}</p>}
+        {data?.progress.length ? <ul className="plain-list">{data.progress.map((record) => {
+          const pct = record.total > 0 ? Math.round((record.correct / record.total) * 100) : 0;
+          const statusLabel = record.attempts >= 2 && record.total >= 5 && pct >= 80 ? t("Mastered", "مُتقَن") : pct >= 70 ? t("On track", "مستوى جيد") : t("Needs review", "يحتاج مراجعة");
+          return <li key={record.id} className="topic-progress-row">
+            <div className="split"><strong dir="auto">{record.title}</strong><span className="row"><span className="badge">{statusLabel} · {pct}%</span><span>{record.correct} / {record.total}</span></span></div>
+            <progress max={Math.max(1, record.total)} value={record.correct} aria-label={record.title} />
+          </li>;
+        })}</ul> : <p className="muted">{t("Finish a topic quiz to start tracking results.","أكمل اختبار موضوع لبدء تتبّع النتائج.")}</p>}
       </section>
       <section className="card stack"><h2 className="section-title">{t("Topics to revisit","موضوعات تحتاج إلى مراجعة")}</h2>
         {weak.length ? <ul className="plain-list">{weak.map((record) => <li className="review-topic" key={record.id}>
-          <strong dir="auto">{record.title}</strong>
+          <div className="split"><strong dir="auto">{record.title}</strong><span className="badge">{Math.round((record.correct / record.total) * 100)}% ({record.correct}/{record.total})</span></div>
           <div className="row review-actions">
             <Link className="text-link" href={"/courses/" + encodeURIComponent(record.courseId)}>{t("Review", "راجع")}</Link>
             <Link className="text-link" href={"/practice?" + new URLSearchParams({ course: record.courseId, topic: record.topicId })}>{t("Practice again", "تدرّب مجدداً")}</Link>

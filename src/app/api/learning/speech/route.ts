@@ -14,16 +14,18 @@ export const POST = authorizedAi(async (request, _actor, options, setLanguage, u
   setLanguage(input.language);
   const state = await usage.begin("speech", input);
   let audio: { bytes: Uint8Array<ArrayBuffer>; type: string };
+  let modelId: string | undefined;
   if (state.replay) {
     const { replayBytes, replayType, replayUntil } = state.record;
     if (!replayBytes || !replayType || !replayUntil || replayUntil <= new Date()) throw new WorkspaceError(409, "This audio replay expired. Start a new Listen request.");
     audio = { bytes: Uint8Array.from(replayBytes), type: replayType };
   } else {
-    const { result } = await synthesizeSpeech(input.text, { ...options, model: input.model });
+    const { result, model } = await synthesizeSpeech(input.text, { ...options, model: input.model });
+    modelId = model.id;
     audio = { bytes: Uint8Array.from(result.bytes), type: result.format };
     await finishStudyAction(database(), state.action, null, audio);
   }
   return new Response(audio.bytes, {
-    headers: { "Content-Type": audio.type, "Cache-Control": "no-store" },
+    headers: { "Content-Type": audio.type, "Cache-Control": "no-store", ...(modelId ? { "X-FIS-Model": modelId } : {}) },
   });
 });

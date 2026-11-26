@@ -1,4 +1,3 @@
-import { del } from "@vercel/blob";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { z } from "zod";
 import { optionalOpenRouterKey } from "@/server/ai/gateway";
@@ -7,8 +6,8 @@ import { requireActor } from "@/server/auth/session";
 import { database } from "@/server/db/client";
 import { continueDocumentProcessing, documentProcessingView } from "@/server/documents/processing";
 import {
-  blobOptions, discardDocumentUpload, finalizeDocument, MAX_DOCUMENT_BYTES, MAX_SERVER_UPLOAD_BYTES,
-  ownedDocument, readPrivatePdf, removeDocument, reserveDocument, uploadDocument,
+  blobOptions, deleteStoredPdf, discardDocumentUpload, enforcePresignBudget, finalizeDocument, MAX_DOCUMENT_BYTES, MAX_SERVER_UPLOAD_BYTES,
+  ownedDocument, presignS3Upload, readPrivatePdf, removeDocument, reserveDocument, storageMode, uploadDocument,
 } from "@/server/documents/storage";
 import { apiError, apiJson, WorkspaceError } from "@/server/workspace/errors";
 
@@ -53,6 +52,16 @@ async function smallMultipart(request: Request) {
 }
 
 async function uploadToken(request: Request) {
+  if (storageMode() === "s3") {
+    const actor = await requireActor(request);
+    const { documentId } = z.object({ documentId: identifier }).parse(await request.json());
+    const document = await ownedDocument(actor.id, documentId);
+    if (document.status !== "UPLOADING" || Date.now() - document.createdAt.getTime() > 60 * 60_000) {
+      throw new WorkspaceError(403, "This upload reservation has expired or is unavailable.");
+    }
+    await enforcePresignBudget(actor);
+    return apiJson({ uploadUrl: await presignS3Upload(document.pathname, document.sizeBytes) });
+  }
   const body = await request.json() as HandleUploadBody;
   return apiJson(await handleUpload({
     body, request, ...blobOptions(),
@@ -77,7 +86,7 @@ async function uploadToken(request: Request) {
       const doc = await database().document.findUnique({ where: { id }, select: {
         pathname: true, status: true, course: { select: { ownerId: true, deletionPending: true } },
       } });
-      if (!doc || doc.status === "DELETING" || doc.course.deletionPending) await del(blob.pathname, blobOptions());
+      if (!doc || doc.status === "DELETING" || doc.course.deletionPending) await deleteStoredPdf(blob.pathname);
       else if (doc.pathname === blob.pathname && doc.status === "UPLOADING") await finalizeDocument(doc.course.ownerId, id);
     },
   }));
@@ -94,7 +103,7 @@ export async function GET(request: Request, { params }: Context) {
       const reservation = await ownedDocument(actor.id, uploadId);
       if (reservation.status === "DELETING") throw new WorkspaceError(404, "That upload is unavailable.");
       const { document } = await documentProcessingView(actor.id, uploadId);
-      return apiJson({ document, pathname: reservation.status === "UPLOADING" ? reservation.pathname : "" });
+      return apiJson({ document, pathname: reservation.status === "UPLOADING" ? reservation.pathname : "", uploadMode: storageMode() });
     }
     const record = await ownedDocument(actor.id, identifier.parse(id));
     if (action === "chunks" && chunkId) {

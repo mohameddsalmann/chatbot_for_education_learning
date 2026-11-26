@@ -3,9 +3,10 @@ import { authorizeConversation, contextualTutorSources, saveTutorTurn, tutorRepl
 import { retrieveCourseSources } from "@/server/rag/retrieval";
 import { AiError } from "@/server/ai/errors";
 import { aiErrorDetails, attachmentParts, authorizedAi, chatBody, chatSchema, requestLanguage, validate } from "@/server/ai/requests";
-import { embedLearningTexts, openTutorStream, sourceContext } from "@/server/ai/services";
-import { prepareTeachingAnswer, sourceMeasurementAnswer } from "@/server/ai/teaching";
+import { embedLearningTexts, openTutorStream, rerankPassages, sourceContext } from "@/server/ai/services";
+import { prepareTeachingAnswer, resolveWebSources, sourceMeasurementAnswer } from "@/server/ai/teaching";
 import { digestBytes } from "@/server/ai/usage";
+import { searchWebAndImages } from "@/server/ai/web-search";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -34,19 +35,29 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
   const state = await usage.begin("chat", { input, attachments });
   if (state.replay) {
     const reply = await tutorReplyRecord(actor.id, state.record.resultRef!);
-    return eventStream(eventData({ content: reply.content }) + eventData({ conversationId: reply.conversationId, citations: reply.citations ?? [] }) + eventData("[DONE]"));
+    return eventStream(eventData({ content: reply.content }) + eventData({
+      conversationId: reply.conversationId,
+      citations: reply.citations ?? [],
+      ...(reply.webSources?.length ? { webSources: reply.webSources } : {}),
+    }) + eventData("[DONE]"));
   }
+  const replyLanguage = language ?? requestLanguage(request);
   const priorReply = messages.at(-2);
   const reused = contextual && courseId && conversationId && !parts.length && priorReply?.role === "assistant"
     ? await contextualTutorSources(actor.id, courseId, conversationId, priorReply.content) : [];
   if (courseId) await usage.local(reused.length ? "source_reuse" : "retrieval");
-  const sources = reused.length ? reused : courseId ? await retrieveCourseSources(
-    actor.id, courseId, query,
-    (chunks, model) => embedLearningTexts(chunks, options.authorizeAttempt, options.signal, model, options.apiKey, options),
-  ) : [];
-  if (courseId && !sources.length && !parts.length) throw new AiError("no_sources");
+  const [sources, webSources] = await Promise.all([
+    reused.length ? Promise.resolve(reused) : courseId ? retrieveCourseSources(
+      actor.id, courseId, query,
+      Object.assign(
+        (chunks: string[], model?: string) => embedLearningTexts(chunks, options.authorizeAttempt, options.signal, model ?? input.embeddingModel, options.apiKey, options),
+        { rerank: (q: string, docs: string[]) => rerankPassages(q, docs, { ...options, model: input.reranker }).then((r) => r.order) },
+      ),
+    ) : Promise.resolve([]),
+    input.webSearch && !contextual ? searchWebAndImages(query, replyLanguage, options.signal) : Promise.resolve([]),
+  ]);
+  if (courseId && !sources.length && !parts.length && !webSources.length) throw new AiError("no_sources");
 
-  const replyLanguage = language ?? requestLanguage(request);
   if (contextual && input.mode === "visual" && (reused.length || previous) && !parts.length) {
     const measured = sourceMeasurementAnswer(sourceContext(sources).sourceByLabel, replyLanguage);
     if (measured) {
@@ -58,14 +69,14 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
   const controller = new AbortController();
   const signal = AbortSignal.any([options.signal ?? request.signal, controller.signal]);
   const { result, model, sourceByLabel, mode } = await openTutorStream(messages, parts, sources, {
-    mode: input.mode, language, grounded: Boolean(courseId),
+    mode: input.mode, language, grounded: Boolean(courseId && sources.length), webSources,
     temperature: input.temperature, maxTokens: input.maxTokens,
   }, { ...options, model: input.model, signal });
 
   async function* output() {
     let answer = "";
     let complete = false;
-    const checkSources = Boolean(courseId && !parts.length);
+    const checkSources = Boolean(courseId && sources.length && !parts.length && !webSources.length);
     try {
       for await (const content of (async function* () { yield result.first; yield* result.tokens; })()) {
         if (signal.aborted) throw signal.reason;
@@ -81,14 +92,18 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
           ? "ملقتش في المحاضرة دليل كافي يجاوب على السؤال. جرّب تسأل عن نقطة محددة في النص أو أضف مصدر يغطّيها."
           : "I couldn't verify an answer from the course material. Try a more specific question about the text or add a source that covers it.",
       } : candidate;
+      const webCitations = resolveWebSources(prepared.answer, webSources);
       const persisted = await saveTutorTurn(actor.id, {
-        courseId, conversationId, prompt: latest.content, answer: prepared.answer, model: model.id, citations: prepared.citations,
+        courseId, conversationId, prompt: latest.content, answer: prepared.answer, model: model.id,
+        citations: prepared.citations, webSources: webCitations,
       }, state.action);
       complete = true;
       if (signal.aborted) throw signal.reason;
       if (checkSources) yield { content: prepared.answer };
       yield {
-        citations: prepared.citations, conversationId: persisted.conversationId,
+        citations: prepared.citations,
+        ...(webCitations.length ? { webSources: webCitations } : {}),
+        conversationId: persisted.conversationId,
         ...(!checkSources && prepared.answer !== answer ? { answer: prepared.answer } : {}),
       };
       yield "[DONE]";

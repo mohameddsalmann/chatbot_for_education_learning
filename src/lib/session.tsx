@@ -10,6 +10,10 @@ export interface AiPreferences {
   temperature?: number;
   maxTokens?: number;
   voiceModel?: string;
+  imageModel?: string;
+  embeddingModel?: string;
+  rerankModel?: string;
+  decisionModel?: string;
   mode?: ChatMode;
 }
 

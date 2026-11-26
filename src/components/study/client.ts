@@ -12,11 +12,25 @@ export interface SourceCitation {
   label?: string;
 }
 
+export interface WebSource {
+  id: string;
+  label: string;
+  title: string;
+  url: string;
+  snippet: string;
+  domain: string;
+  imageUrl?: string;
+  imageAlt?: string;
+  license?: string;
+  attributionUrl?: string;
+}
+
 export interface StudyMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   citations?: SourceCitation[];
+  webSources?: WebSource[];
   files?: string[];
 }
 
@@ -24,6 +38,7 @@ interface ChatStreamEvent {
   content?: string;
   answer?: string;
   citations?: SourceCitation[];
+  webSources?: WebSource[];
   conversationId?: string;
   error?: string | { message?: string };
   code?: string;

@@ -10,13 +10,32 @@ const flash = "gemini-3.8-flash";
 const flash36 = "gemini-3.6-flash";
 const flashLite = "gemini-3.5-flash-lite";
 const embedding = "gemini-embedding-2";
+const embedding001 = "gemini-embedding-001";
+const imageLite = "gemini-3.1-flash-lite-image";
+const image25 = "gemini-2.5-flash-image";
+const ttsLite = "gemini-3.8-flash-lite-tts";
+const tts25 = "gemini-2.5-flash-preview-tts";
 const googleModelIds = {
   chat: [flashLite, flash, flash36],
-  embedding: [embedding],
+  embedding: [embedding, embedding001],
+  image: [imageLite, image25],
+  speech: [ttsLite, tts25],
 } satisfies Partial<Record<Capability, readonly string[]>>;
 const catalogCacheMs = 300_000;
 const failureCacheMs = 15_000;
 const embeddingDimensions = 2048;
+
+const geminiNames: Record<string, string> = {
+  [flashLite]: "Gemini 3.5 Flash-Lite",
+  [flash]: "Gemini 3.8 Flash",
+  [flash36]: "Gemini 3.6 Flash",
+  [embedding]: "Gemini Embedding 2",
+  [embedding001]: "Gemini Embedding 001",
+  [imageLite]: "Nano Banana 2 Lite",
+  [image25]: "Gemini 2.5 Flash Image",
+  [ttsLite]: "Gemini 3.8 Flash-Lite TTS",
+  [tts25]: "Gemini 2.5 Flash TTS",
+};
 
 interface GeminiKey {
   value: string;
@@ -105,6 +124,8 @@ async function* geminiTokens(events: AsyncIterable<GenerateContentResponse>, id:
 }
 
 const embeddingInput = z.object({ input: z.array(z.string()).min(1).max(65) });
+const imageInput = z.object({ prompt: z.string().trim().min(1).max(2500) });
+const speechInput = z.object({ input: z.string().trim().min(1).max(5000) });
 
 export class GeminiProvider implements InferenceProvider {
   readonly id = "gemini";
@@ -121,7 +142,7 @@ export class GeminiProvider implements InferenceProvider {
   enabled() { return configuredKeys().some((key) => key.confirmed); }
 
   private nativeIds(kind: Capability): readonly string[] {
-    return kind === "chat" || kind === "embedding" ? googleModelIds[kind] : [];
+    return kind === "chat" || kind === "embedding" || kind === "image" || kind === "speech" ? googleModelIds[kind] : [];
   }
 
   hasModel(kind: Capability, id: string) {
@@ -183,11 +204,18 @@ export class GeminiProvider implements InferenceProvider {
     const contextLength = model.inputTokenLimit;
     if (!contextLength || !Number.isSafeInteger(contextLength) || contextLength < 1) return null;
     const media: AiModel["media"] = kind === "chat" ? ["image", "video"] : [];
+    const outputs: Record<string, string[]> = { chat: ["text"], embedding: ["embeddings"], image: ["image"], speech: ["speech"] };
+    const details: Record<string, string> = {
+      chat: "Google Gemini Free Tier · Tutor and practice",
+      embedding: "Google Gemini Free Tier · Search materials",
+      image: "Google Gemini Free Tier · Study illustrations",
+      speech: "Google Gemini Free Tier · Read tutor replies aloud",
+    };
     return {
       id: `google/${id}`, kind, cost: "free", provider: "Google Gemini", availability: "available",
-      name: id === flashLite ? "Gemini 3.5 Flash-Lite" : id === flash ? "Gemini 3.8 Flash" : id === flash36 ? "Gemini 3.6 Flash" : "Gemini Embedding 2",
-      inputs: ["text", ...media], outputs: [kind === "chat" ? "text" : "embeddings"], media, contextLength,
-      detail: kind === "chat" ? "Google Gemini Free Tier · Tutor and practice" : "Google Gemini Free Tier · Search materials",
+      name: geminiNames[id] ?? id,
+      inputs: ["text", ...media], outputs: outputs[kind] ?? ["text"], media, contextLength,
+      detail: details[kind] ?? "Google Gemini Free Tier",
       structured: kind === "chat",
     };
   }
@@ -241,6 +269,41 @@ export class GeminiProvider implements InferenceProvider {
       });
       if (response.embeddings?.some(({ values }) => values?.length !== embeddingDimensions)) throw new AiError("invalid_response");
       return Response.json({ data: response.embeddings?.map((item, index) => ({ index, embedding: item.values })) });
+    }
+    if (kind === "image") {
+      const parsed = imageInput.safeParse(payload);
+      if (!parsed.success) throw new AiError("bad_request");
+      const response = await client.models.generateContent({
+        model: id,
+        contents: [{ role: "user", parts: [{ text: parsed.data.prompt }] }],
+        config: { abortSignal: signal, responseModalities: ["IMAGE"] },
+      });
+      checkGeminiResponse(response);
+      const imagePart = response.candidates?.[0]?.content?.parts?.find((part) =>
+        part.inlineData?.data && /^image\/(?:png|jpeg|webp)$/i.test(part.inlineData.mimeType ?? ""));
+      if (!imagePart?.inlineData?.data) throw new AiError("invalid_response");
+      return Response.json({ data: [{ b64_json: imagePart.inlineData.data }] });
+    }
+    if (kind === "speech") {
+      const parsed = speechInput.safeParse(payload);
+      if (!parsed.success) throw new AiError("bad_request");
+      const response = await client.models.generateContent({
+        model: id,
+        contents: [{ role: "user", parts: [{ text: parsed.data.input }] }],
+        config: {
+          abortSignal: signal,
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+        },
+      });
+      checkGeminiResponse(response);
+      const audioPart = response.candidates?.[0]?.content?.parts?.find((part) =>
+        part.inlineData?.data && /^audio\//i.test(part.inlineData.mimeType ?? ""));
+      if (!audioPart?.inlineData?.data) throw new AiError("invalid_response");
+      const bytes = Buffer.from(audioPart.inlineData.data, "base64");
+      return new Response(Uint8Array.from(bytes), {
+        headers: { "Content-Type": audioPart.inlineData.mimeType || "audio/pcm;rate=24000" },
+      });
     }
     const request = parseProviderChat(payload);
     const instructions = request.messages.filter(({ role }) => role === "system").flatMap(({ content }) => contentParts(content));

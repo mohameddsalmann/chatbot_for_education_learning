@@ -13,13 +13,13 @@
 .transfer { font-size: .85rem; }
 .transfer progress { display: block; inline-size: 100%; block-size: .55rem; accent-color: var(--accent); }
 .checkpoint { display: grid; gap: .35rem; margin-block: .45rem; }
-.checkpoint summary { cursor: pointer; font-size: .83rem; font-weight: 650; }
+.checkpoint summary { min-block-size: 44px; padding-block: .65rem; line-height: 1.4; cursor: pointer; font-size: .84rem; font-weight: 650; }
 .counters, .stages { display: flex; flex-wrap: wrap; gap: .3rem .6rem; min-inline-size: 0; }
 .counters { color: var(--muted); font-size: .81rem; }
 .stages { margin-block-start: .4rem; }
 .stages span {
-  display: inline-flex; align-items: center; gap: .25rem; font-size: .75rem; padding: .16rem .36rem;
-  border: 1px solid var(--line); border-radius: .3rem; color: var(--muted);
+  display: inline-flex; align-items: center; gap: .28rem; font-size: .75rem; padding: .2rem .52rem;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--muted); cursor: default;
 }
-.stages span[data-state="current"] { color: var(--ink); border-color: var(--control-line); font-weight: 700; }
+.stages span[data-state="current"] { color: var(--ink); background: var(--soft); border-style: dashed; border-color: var(--control-line); font-weight: 700; }
 .stages span[data-state="done"] { color: var(--ink); background: var(--soft); }

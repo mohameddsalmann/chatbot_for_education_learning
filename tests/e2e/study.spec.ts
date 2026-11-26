@@ -63,6 +63,7 @@ test("fixture tutor recovers the draft and navigates a streamed source to PDF.js
 
 test("fixture PDF upload advances a resumable indexing status", async ({ page }) => {
   const document = { id: "fixture", title: source.title, status: "PENDING", pageCount: null, sizeBytes: onePagePdf().length, error: null };
+  await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: { user: { id: "fixture-guest" } } }));
   await page.route("**/api/workspace/courses/fixture", (route) => route.fulfill({
     json: { course: { id: "fixture", title: "Physics laboratory", description: "Fixture course" }, topics: [], progress: [], documents: [] },
   }));
@@ -90,4 +91,103 @@ test("fixture PDF upload advances a resumable indexing status", async ({ page })
   await expect(page.getByRole("button", { name: "Explain Spring elasticity Page 1", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "View PDF" })).toBeVisible();
   expect(checkpoints).toBe(2);
+});
+
+test("tutor renders Markdown tables, code copy, Web Sources cards, and per-reply Listen/Explain visually", async ({ page }) => {
+  const webSources = [{
+    id: "web-1", label: "W1", title: "Photosynthesis", url: "https://en.wikipedia.org/wiki/Photosynthesis",
+    snippet: "Converts light energy into chemical energy in chloroplasts.", domain: "en.wikipedia.org",
+    imageUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADklEQVQI12NgYGBgYAAAAAUAAY3vX2kAAAAASUVORK5CYII=",
+    license: "Wikipedia / CC BY-SA",
+  }];
+  await page.route("**/api/learning/chat", async (route) => {
+    expect(route.request().postDataJSON().webSearch).toBe(true);
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify({
+        content: "## Photosynthesis [W1]\n\n| Stage | Location |\n| --- | --- |\n| Light reactions | Thylakoid |\n\n\`\`\`python\nprint('ATP + NADPH')\n\`\`\`",
+      })}\n\ndata: ${JSON.stringify({ citations: [], webSources })}\n\ndata: [DONE]\n\n`,
+    });
+  });
+
+  await page.goto("/chat");
+  await expect(page.getByRole("button", { name: "Web search" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("textbox", { name: "Message FIS" }).fill("Explain photosynthesis");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("table")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Thylakoid" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Web Sources" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Photosynthesis/ }).last()).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Photosynthesis");
+  await expect(page.getByRole("button", { name: "Listen" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Explain visually" })).toBeVisible();
+
+  await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: { user: { id: "illustrate-guest" } } }));
+  const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADklEQVQI12NgYGBgYAAAAAUAAY3vX2kAAAAASUVORK5CYII=", "base64");
+  await page.route("**/api/learning/image", (route) => route.fulfill({
+    status: 200,
+    headers: { "Content-Type": "image/png", "X-FIS-Model": "recraft/recraft-v4.1-flash-v2:free" },
+    body: tinyPng,
+  }));
+  await page.getByRole("button", { name: "Illustrate", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Download illustration" })).toBeVisible();
+});
+
+test("mobile course bar, 1-tap starter send, collapsed active quiz, and weakest-topic recommendation work together", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/auth/get-session", (route) => route.fulfill({ json: { user: { id: "ux-guest" } } }));
+  await page.route("**/api/workspace/dashboard", (route) => route.fulfill({
+    json: {
+      courses: [{ id: "course-ux", title: "Physics 101", description: null }],
+      progress: [
+        { id: "tp-1", topicId: "t1", courseId: "course-ux", title: "Spring Elasticity", attempts: 2, correct: 4, total: 6, updatedAt: "2026-11-26T18:00:00.000Z" },
+        { id: "tp-2", topicId: "t2", courseId: "course-ux", title: "Wave Refraction", attempts: 1, correct: 1, total: 3, updatedAt: "2026-11-25T15:00:00.000Z" },
+      ],
+      conversations: [],
+      attempts: [{ id: "att-1", score: 1, total: 3, createdAt: "2026-11-25T15:05:00.000Z", quiz: { title: "Wave Refraction", courseId: "course-ux" } }],
+      revision: [],
+      completedSessions: 2,
+      practiceTotals: { attempts: 2, correct: 5, graded: 9, practicedTopics: 2 },
+    },
+  }));
+  await page.route("**/api/workspace/courses/course-ux", (route) => route.fulfill({
+    json: {
+      course: { id: "course-ux", title: "Physics 101", description: null },
+      topics: [],
+      progress: [],
+      documents: [{
+        id: "doc-ux", title: "Physics notes.pdf", status: "READY", pageCount: 2,
+        learningOutline: { suggestions: [{ kind: "explain", topics: ["Hooke's law"], page: 1 }] },
+      }],
+    },
+  }));
+  await page.route("**/api/learning/chat", (route) => route.fulfill({
+    status: 200,
+    contentType: "text/event-stream",
+    body: `data: ${JSON.stringify({ content: "Hooke's law states that force is proportional to extension [S1]." })}\n\ndata: ${JSON.stringify({ citations: [source] })}\n\ndata: [DONE]\n\n`,
+  }));
+  await page.route("**/api/learning/quiz-generation", (route) => route.fulfill({
+    status: 201,
+    json: {
+      quiz: {
+        id: "quiz-ux", title: "Physics 101 Quiz",
+        questions: [{ id: "q1", type: "TRUE_FALSE", prompt: "A spring recovers within its elastic limit.", options: ["True", "False"] }],
+      },
+    },
+  }));
+
+  await page.goto("/courses/course-ux");
+  await expect(page.getByRole("region", { name: "Active course document" })).toContainText("Physics notes.pdf");
+  await page.getByRole("button", { name: "Explain Hooke's law Page 1", exact: true }).click();
+  await expect(page.getByText("Hooke's law states that force is proportional to extension")).toBeVisible();
+
+  await page.goto("/practice?course=course-ux");
+  await page.getByRole("button", { name: "Start Quick Quiz" }).click();
+  await expect(page.getByText("Start a new quiz or change options")).toBeVisible();
+  await expect(page.getByText("A spring recovers within its elastic limit.")).toBeVisible();
+
+  await page.goto("/progress");
+  const nextStep = page.getByRole("region", { name: "Recommended next step" });
+  await expect(nextStep).toContainText("Revisit Wave Refraction (33%)");
+  await expect(page.getByText("Needs review · 33%")).toBeVisible();
 });

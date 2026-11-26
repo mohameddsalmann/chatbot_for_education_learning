@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { BookOpen, GraduationCap, PanelLeft, PanelRightClose } from "lucide-react";
+import { BookOpen, FileText, GraduationCap, PanelLeft, PanelRightClose } from "lucide-react";
 import { CourseMaterials, DocumentViewer, StudyChat } from "@/components/study";
 import { sourceHref, type SourceCitation } from "./study/client";
 import { Button } from "./ui/button";
@@ -117,6 +117,7 @@ export function CourseWorkspace({ courseId, lang, activeDocumentId }: { courseId
 
   function openSource(citation: SourceCitation) {
     if (!source) sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (sideBySide) setMaterialsOpen(false);
     setSource(citation);
   }
 
@@ -148,6 +149,7 @@ export function CourseWorkspace({ courseId, lang, activeDocumentId }: { courseId
     <DocumentViewer key={`${source.documentId}:${source.page}:${source.id}`} documentId={source.documentId} initialPage={source.page} citationId={source.id} language={lang} heading="h3" />
   </>;
 
+  const summaryDoc = !materialsOpen ? (documents.find(({ id }) => id === activeDocumentId) ?? documents.find(({ status }) => status === "READY") ?? documents[0]) : undefined;
   return <div className="page-width content-page stack study-workspace">
     <header className="stack">
       <Link className="text-link workspace-breadcrumb" href="/dashboard">{t("My courses", "دوراتي")}</Link>
@@ -169,6 +171,14 @@ export function CourseWorkspace({ courseId, lang, activeDocumentId }: { courseId
         <Button asChild variant="quiet"><Link href={"/practice?course=" + encodeURIComponent(courseId)}><GraduationCap size={17} aria-hidden="true" />{t("Quick Quiz", "اختبار سريع")}</Link></Button>
         <Link className="text-link workspace-help" href="/help">{t("Study help", "مساعدة الدراسة")}</Link>
       </nav>
+      {summaryDoc && <div className="course-material-bar" role="region" aria-label={t("Active course document", "مستند الدورة الحالي")}>
+        <span className="row"><FileText size={16} aria-hidden="true" /><strong dir="auto">{summaryDoc.title}</strong>
+          <span className="badge">{summaryDoc.status === "READY"
+            ? (summaryDoc.pageCount ? t(`Ready · ${summaryDoc.pageCount} pages`, `جاهز · ${summaryDoc.pageCount} صفحات`) : t("Ready for study", "جاهز للدراسة"))
+            : t("Preparing PDF…", "جارٍ التجهيز…")}</span>
+        </span>
+        <Button type="button" variant="secondary" onClick={() => setMaterialsOpen(true)}>{t("Show materials", "عرض المواد")}</Button>
+      </div>}
       <div className="study-desk" data-library-open={materialsOpen} data-source-open={!!source && sideBySide} data-ready={ready}>
         <aside className="stack study-library" id="course-library" ref={library} aria-label={t("Course materials and topics", "مواد الدورة وموضوعاتها")} hidden={!materialsOpen}>
           <CourseMaterials courseId={courseId} language={lang} initialDocuments={data.documents} activeDocumentId={activeDocumentId} onStudy={openTutor} onReady={documentReady} onDocumentsChange={setDocuments} />
@@ -188,7 +198,9 @@ export function CourseWorkspace({ courseId, lang, activeDocumentId }: { courseId
           </details>
         </aside>
         <div className="card course-tutor" ref={tutorSection} tabIndex={-1}>
-          {!ready && <p className="course-tutor-note muted">{t("Add a PDF to get suggested topics and answers with page citations.", "أضف ملف PDF لعرض موضوعات مقترحة وإجابات موثّقة بالصفحات.")}</p>}
+          {!ready && <p className="course-tutor-note muted">{documents.length
+            ? t("Your PDF is being prepared. Suggested topics will appear here once ready, or you can turn on Web search below.", "جارٍ تجهيز ملف PDF. ستظهر الموضوعات المقترحة هنا فور الجاهزية، أو يمكنك تفعيل بحث الويب بالأسفل.")
+            : t("Add a PDF to get suggested topics and answers with page citations.", "أضف ملف PDF لعرض موضوعات مقترحة وإجابات موثّقة بالصفحات.")}</p>}
           {ready && readyNotice && <p className="course-tutor-note muted" role="status">{t("Your course is ready to study.", "دورتك جاهزة للدراسة.")}</p>}
           <StudyChat courseId={courseId} language={lang} suggestions={courseSuggestions(documents, lang, activeDocumentId)} onSourceOpen={openSource} onSuggestionSelected={() => markLearningAction("suggestion")} />
         </div>

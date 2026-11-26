@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, BookOpen, ChartNoAxesColumn, Check, CircleAlert, Copy, FileText, Mic, Paperclip, Plus, RefreshCw, Square, Volume2, X } from "lucide-react";
+import { ArrowUp, BookOpen, ChartNoAxesColumn, Check, CircleAlert, Copy, ExternalLink, FileText, Globe, Image as ImageIcon, Mic, Paperclip, Plus, RefreshCw, Square, Volume2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Combobox } from "@/components/ui/combobox";
@@ -8,11 +8,11 @@ import { statusFromError, type AiFeatureStatus } from "@/lib/ai-status";
 import { readRequestError } from "@/lib/http";
 import { useStudySession } from "@/lib/session";
 import { readStudyDraft, studyRequestKey, writeStudyDraft } from "@/lib/study-drafts";
-import { plainTeachingAnswer, splitTeachingAnswer } from "@/lib/teaching-content";
+import { plainTeachingAnswer, speechTeachingText } from "@/lib/teaching-content";
 import { contextualTutorActions, isChatMode, teachingStyle, teachingStyles, type ChatMode } from "@/lib/teaching-modes";
 import {
   CHAT_FILE_TYPES, chatHistory, readChatStream, readVideoDuration, validateFiles,
-  type SourceCitation, type StudyLanguage, type StudyMessage,
+  type SourceCitation, type StudyLanguage, type StudyMessage, type WebSource,
 } from "./client";
 import { Dictation } from "./Dictation";
 import { AiStatus, useAiStatus } from "./AiStatus";
@@ -22,7 +22,7 @@ import { StudyIllustration } from "./StudyIllustration";
 import styles from "./study.module.css";
 import teachingStylesCss from "./teaching.module.css";
 
-type ActiveTurn = { question: StudyMessage; answer: string; citations: SourceCitation[] };
+type ActiveTurn = { question: StudyMessage; answer: string; citations: SourceCitation[]; webSources: WebSource[] };
 type PendingChat = { payload: string; files: File[]; key: string };
 type PendingSpeech = { payload: string; key: string };
 export interface StudyChatProps {
@@ -56,6 +56,7 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
   const [addedQuestions, setAddedQuestions] = useState(0);
   const suggestionHeading = useId();
   const [mode, setMode] = useState<ChatMode>();
+  const [webSearch, setWebSearch] = useState(!providedCourseId);
   const [files, setFiles] = useState<File[]>([]);
   const [validating, setValidating] = useState(false);
   const [current, setCurrent] = useState<ActiveTurn | null>(null);
@@ -65,7 +66,8 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
   const [error, setError] = useState("");
   const [copied, setCopied] = useState<string>();
   const [speaking, setSpeaking] = useState<string>();
-  const [audio, setAudio] = useState<{ id: string; url: string }>();
+  const [audio, setAudio] = useState<{ id: string; url: string; model?: string }>();
+  const [illustratedIds, setIllustratedIds] = useState<string[]>([]);
   const [dictating, setDictating] = useState(false);
   const request = useRef<AbortController | null>(null);
   const pendingChat = useRef<PendingChat | null>(null);
@@ -74,6 +76,7 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
   const input = useRef<HTMLTextAreaElement>(null);
   const uploader = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const audioPlayer = useRef<HTMLAudioElement>(null);
   const followLatest = useRef(true);
   const sent = useRef(new Map<string, { files: File[]; mode: ChatMode }>());
   const chosenMode = mode ?? teachingStyle(preferences.mode);
@@ -92,6 +95,9 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
 
   useEffect(() => () => { request.current?.abort(); voiceRequest.current?.abort(); }, []);
   useEffect(() => () => { if (audio) URL.revokeObjectURL(audio.url); }, [audio]);
+  useEffect(() => {
+    if (audio) audioPlayer.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [audio]);
 
   useEffect(() => {
     if (!conversationId || initialMessages) return;
@@ -148,7 +154,7 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
     } finally { setValidating(false); }
   }
 
-  async function send(text: string, override?: ChatMode, retry?: StudyMessage) {
+  async function send(text: string, override?: ChatMode, retry?: StudyMessage, anchorIndex?: number) {
     if (request.current || validating || loadingHistory || historyError || (!text.trim() && (!files.length || retry))) return;
     const controller = new AbortController();
     request.current = controller;
@@ -160,13 +166,19 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
     const staged = retry ? prior?.files ?? [] : composerTurn ? files : [];
     const style = prior?.mode ?? override ?? chosenMode;
     const question = retry ?? { id: crypto.randomUUID(), role: "user" as const, content: text.trim() || pick("Help me understand the attached material.", "ساعدني في فهم المواد المرفقة."), files: staged.map((file) => file.name) };
-    const preceding = retry ? messages.slice(0, messages.findIndex((message) => message.id === retry.id)) : messages;
-    const turn: ActiveTurn = { question, answer: "", citations: [] };
+    const preceding = retry
+      ? messages.slice(0, messages.findIndex((message) => message.id === retry.id))
+      : typeof anchorIndex === "number"
+        ? messages.slice(0, anchorIndex + 1)
+        : messages;
+    const turn: ActiveTurn = { question, answer: "", citations: [], webSources: [] };
     setCurrent({ ...turn });
     const payload = JSON.stringify({
       messages: chatHistory([...preceding, question]),
-      courseId, mode: style, language, conversationId: retry ? undefined : conversation,
-      model: preferences.model, temperature: preferences.temperature, maxTokens: preferences.maxTokens,
+      courseId, mode: style, language, webSearch,
+      conversationId: retry || typeof anchorIndex === "number" ? undefined : conversation,
+      model: preferences.model, embeddingModel: preferences.embeddingModel, reranker: preferences.rerankModel,
+      temperature: preferences.temperature, maxTokens: preferences.maxTokens,
     });
     const previous = pendingChat.current;
     const sameRequest = previous?.payload === payload && previous.files.length === staged.length && previous.files.every((file, index) => file === staged[index]);
@@ -188,6 +200,7 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
         turn.answer += event.content ?? "";
         if (typeof event.answer === "string") turn.answer = event.answer;
         if (event.citations) turn.citations = event.citations;
+        if (event.webSources) turn.webSources = event.webSources;
         if (event.conversationId) nextConversation = event.conversationId;
         setCurrent({ ...turn });
       }, language);
@@ -197,7 +210,10 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
       pendingChat.current = null;
       writeStudyDraft(requestKey, "");
       setAiStatus({ state: "available" });
-      setMessages([...preceding, question, { id: crypto.randomUUID(), role: "assistant", content: turn.answer, citations: turn.citations }]);
+      setMessages([...preceding, question, {
+        id: crypto.randomUUID(), role: "assistant", content: turn.answer,
+        citations: turn.citations, webSources: turn.webSources,
+      }]);
       if (composerTurn) { updateDraft(""); setFiles([]); }
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -219,7 +235,8 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
     const controller = new AbortController();
     voiceRequest.current = controller;
     setSpeaking(message.id);
-    const payload = JSON.stringify({ text: plainTeachingAnswer(message.content).slice(0, 4000), model: preferences.voiceModel });
+    const spokenText = speechTeachingText(message.content).slice(0, 4000) || plainTeachingAnswer(message.content).slice(0, 4000);
+    const payload = JSON.stringify({ text: spokenText, model: preferences.voiceModel });
     const key = pendingSpeech.current?.payload === payload ? pendingSpeech.current.key : crypto.randomUUID();
     pendingSpeech.current = { payload, key };
     try {
@@ -228,9 +245,10 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
         headers: { "Content-Type": "application/json", "Accept-Language": language, "Idempotency-Key": key }, body: payload,
       });
       if (!response.ok) throw await readRequestError(response, pick("Read-aloud is unavailable.", "القراءة الصوتية غير متاحة."));
+      const voiceModel = response.headers.get("X-FIS-Model") ?? undefined;
       const blob = await response.blob();
       if (!controller.signal.aborted) {
-        setAudio({ id: message.id, url: URL.createObjectURL(blob) });
+        setAudio({ id: message.id, url: URL.createObjectURL(blob), model: voiceModel });
         pendingSpeech.current = null;
       }
     } catch (failure) {
@@ -248,23 +266,41 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(draft); }
   }
 
-  function renderMessage(message: StudyMessage, busy = false) {
+  function renderMessage(message: StudyMessage, index: number, busy = false) {
     const assistant = message.role === "assistant";
+    const priorQuestion = index > 0 && messages[index - 1]?.role === "user" ? messages[index - 1] : undefined;
     return <article key={message.id} className={assistant ? styles.answer : styles.question} aria-label={assistant ? pick("Tutor reply", "رد المعلّم") : pick("Your question", "سؤالك")}>
       <p className={styles.messageLabel}>{assistant ? <><BookOpen size={15} aria-hidden /> {pick("FIS tutor", "معلّم FIS")}</> : pick("You", "أنت")}</p>
       <div className={styles.markdown} dir="auto">
-        {assistant && !busy ? <TeachingReply content={message.content} citations={message.citations} language={language} onSourceOpen={onSourceOpen}
-          renderIllustration={(block) => <StudyIllustration description={block.description} prompt={block.prompt} language={language}
-            fetchImage={(prompt, signal) => authenticatedFetch("/api/learning/image", {
-              method: "POST", signal, body: JSON.stringify({ prompt, language }),
-              headers: { "Content-Type": "application/json", "Accept-Language": language },
-            })} />}
-          /> : <p>{(assistant ? splitTeachingAnswer(message.content, true).markdown.replace(/\[S\d+\]/g, "") : message.content) || pick("Preparing a reply…", "جارٍ إعداد الرد…")}</p>}
+        {assistant ? (
+          message.content ? <TeachingReply content={message.content} citations={message.citations} webSources={message.webSources} language={language} streaming={busy} onSourceOpen={onSourceOpen}
+            renderIllustration={(block) => <StudyIllustration description={block.description} prompt={block.prompt} language={language}
+              fetchImage={(prompt, signal, aspectRatio) => authenticatedFetch("/api/learning/image", {
+                method: "POST", signal, body: JSON.stringify({ prompt, model: preferences.imageModel, aspectRatio, language }),
+                headers: { "Content-Type": "application/json", "Accept-Language": language },
+              })} />}
+          /> : <p>{pick("Preparing a reply…", "جارٍ إعداد الرد…")}</p>
+        ) : <p>{message.content}</p>}
       </div>
-      {message.files?.length ? <ul className={styles.fileList}>{message.files.map((name, index) => <li key={`${name}-${index}`}><FileText size={14} aria-hidden /> {name}</li>)}</ul> : null}
-      {message.citations?.length ? <section aria-label={pick("Sources", "المصادر")} className={styles.sources}>
-        <p>{pick("Sources", "المصادر")}</p><ul>{message.citations.map((source) => <li key={source.id}>
+      {message.files?.length ? <ul className={styles.fileList}>{message.files.map((name, ix) => <li key={`${name}-${ix}`}><FileText size={14} aria-hidden /> {name}</li>)}</ul> : null}
+      {message.citations?.length ? <section aria-label={pick("PDF Sources", "مصادر PDF")} className={styles.sources} data-source-kind="pdf">
+        <p>{pick("PDF Sources", "مصادر PDF")}</p><ul>{message.citations.map((source) => <li key={source.id}>
           <CitationLink className={styles.sourceLink} source={source} onSourceOpen={onSourceOpen}><BookOpen size={14} aria-hidden /> <span>{source.title}</span><span>{pick("Page", "صفحة")} {source.page}</span></CitationLink>
+        </li>)}</ul>
+      </section> : null}
+      {message.webSources?.length ? <section aria-label={pick("Web Sources", "مصادر الويب")} className={styles.sources} data-source-kind="web">
+        <p>{pick("Web Sources", "مصادر الويب")}</p>
+        <ul className={styles.webGrid}>{message.webSources.map((web) => <li key={web.id}>
+          <a className={styles.webCard} href={web.url} target="_blank" rel="noopener noreferrer">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {web.imageUrl && <img className={styles.webThumb} src={web.imageUrl} alt={web.imageAlt ?? web.title} loading="lazy" referrerPolicy="no-referrer"
+              onError={(event) => { event.currentTarget.hidden = true; }} />}
+            <div className={styles.webBody}>
+              <strong dir="auto">{web.title}</strong>
+              <span className={styles.webSnippet} dir="auto">{web.snippet}</span>
+              <span className={styles.webMeta}><span>{web.domain}{web.license ? ` · ${web.license}` : ""}</span><ExternalLink size={13} aria-hidden="true" /></span>
+            </div>
+          </a>
         </li>)}</ul>
       </section> : null}
       {assistant && !busy && <>
@@ -274,9 +310,25 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
             catch { setError(pick("Clipboard access was denied.", "تعذّر الوصول إلى الحافظة.")); }
           }}>{copied === message.id ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}{copied === message.id ? pick("Copied", "تم النسخ") : pick("Copy", "نسخ")}</button>
           <button type="button" className={styles.textButton} disabled={speaking === message.id} onClick={() => void listen(message)}><Volume2 size={16} aria-hidden />{speaking === message.id ? pick("Loading audio…", "جارٍ تحميل الصوت…") : pick("Listen", "استمع")}</button>
-          {message.id === messages.at(-1)?.id && messages.at(-2)?.role === "user" && <button type="button" className={styles.textButton} disabled={Boolean(current)} onClick={() => { const last = messages.at(-2); if (last) void send(last.content, undefined, last); }}><RefreshCw size={15} aria-hidden />{pick("Regenerate", "إعادة الإجابة")}</button>}
+          <button type="button" className={styles.textButton} disabled={Boolean(current)} onClick={() => void send(pick("Explain the previous topic visually.", "اشرح الموضوع السابق بصرياً."), "visual", undefined, index)}><ChartNoAxesColumn size={15} aria-hidden />{pick("Explain visually", "اشرح بصرياً")}</button>
+          <button type="button" className={styles.textButton} disabled={Boolean(current)} onClick={() => setIllustratedIds((ids) => ids.includes(message.id) ? ids : [...ids, message.id])}><ImageIcon size={15} aria-hidden />{pick("Illustrate", "رسم بالذكاء الاصطناعي")}</button>
+          {priorQuestion && <button type="button" className={styles.textButton} disabled={Boolean(current)} onClick={() => void send(priorQuestion.content, undefined, priorQuestion)}><RefreshCw size={15} aria-hidden />{pick("Regenerate", "إعادة الإجابة")}</button>}
         </div>
-        {audio?.id === message.id && <audio controls autoPlay aria-label={pick("Spoken tutor reply", "الرد الصوتي للمعلّم")} src={audio.url} className={styles.audio} onError={() => setError(pick("The audio could not be played.", "تعذّر تشغيل الصوت."))} />}
+        {illustratedIds.includes(message.id) && <StudyIllustration
+          autoStart
+          aspectRatio="16:9"
+          description={pick("AI study diagram generated for this explanation.", "رسم تعليمي مولّد بالذكاء الاصطناعي لهذا الشرح.")}
+          prompt={(`Clear minimalist educational diagram on a white background illustrating: ${(priorQuestion?.content ?? speechTeachingText(message.content)).slice(0, 320)}`).slice(0, 1800)}
+          language={language}
+          fetchImage={(prompt, signal, aspectRatio) => authenticatedFetch("/api/learning/image", {
+            method: "POST", signal, body: JSON.stringify({ prompt, model: preferences.imageModel, aspectRatio, language }),
+            headers: { "Content-Type": "application/json", "Accept-Language": language },
+          })}
+        />}
+        {audio?.id === message.id && <>
+          <audio ref={audioPlayer} controls autoPlay aria-label={pick("Spoken tutor reply", "الرد الصوتي للمعلّم")} src={audio.url} className={styles.audio} onError={() => setError(pick("The audio could not be played.", "تعذّر تشغيل الصوت."))} />
+          {audio.model && <p className={styles.hint}><bdi>{audio.model}</bdi></p>}
+        </>}
       </>}
     </article>;
   }
@@ -312,12 +364,19 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
       {!loadingHistory && !historyError && !messages.length && !current && (suggestions?.length ?
         <section className={styles.studyStarters} aria-labelledby={suggestionHeading}>
           <h3 id={suggestionHeading}>{pick("Start with your PDF", "ابدأ من ملف PDF")}</h3>
-          <p>{pick("Add a question to your draft, then edit or send it.", "أضف سؤالاً إلى المسودة، ثم عدّله أو أرسله.")}</p>
+          <p>{pick("Tap a topic to ask right away, or type below first to combine questions.", "اضغط على موضوع للسؤال فوراً، أو اكتب بالأسفل أولاً لدمج أكثر من سؤال.")}</p>
           <ul className={styles.suggestionList}>
             {suggestions.map(({ prompt, label, source }) => <li key={prompt}>
-              <button type="button" className={styles.suggestion} onClick={() => addSuggestion(prompt)}>
+              <button type="button" className={styles.suggestion} onClick={() => {
+                if (!draft.trim() && !files.length && !current) {
+                  onSuggestionSelected?.();
+                  void send(prompt);
+                } else {
+                  addSuggestion(prompt);
+                }
+              }}>
                 <span dir="auto" className={styles.suggestionLabel}>{label}</span>
-                <Plus size={18} aria-hidden="true" />
+                {!draft.trim() && !files.length ? <ArrowUp size={17} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
                 <small dir="auto">{source}</small>
               </button>
             </li>)}
@@ -326,16 +385,16 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
         <p>{pick("What are we learning today?", "ماذا سنتعلّم اليوم؟")}</p>
         <div className={styles.actions}>{prompts[language].map((prompt) => <button type="button" key={prompt} className={styles.secondaryButton} onClick={() => addSuggestion(prompt + (ar ? " " : ": "))}>{prompt}</button>)}</div>
       </div>)}
-      {shownMessages.map((message) => renderMessage(message))}
-      {current && <>{renderMessage(current.question)}{renderMessage({ id: "streaming", role: "assistant", content: current.answer }, true)}</>}
+      {shownMessages.map((message, index) => renderMessage(message, index))}
+      {current && <>{renderMessage(current.question, -1, true)}{renderMessage({ id: "streaming", role: "assistant", content: current.answer, citations: current.citations, webSources: current.webSources }, -1, true)}</>}
       <div ref={bottom} />
     </div>
     {lastReply?.role === "assistant" && !current && <div aria-label={pick("Follow-up actions", "أسئلة المتابعة")}>
-      <div className={styles.followups}>{contextualTutorActions.slice(0, 3).map(followupButton)}
+      <div className={styles.followups}>{contextualTutorActions.filter(({ mode }) => mode !== "visual").slice(0, 3).map(followupButton)}
         {firstSource && <CitationLink className={styles.secondaryButton} source={firstSource} onSourceOpen={onSourceOpen}><BookOpen size={15} aria-hidden />{pick("Show source", "عرض المصدر")}</CitationLink>}
       </div>
       <details className={teachingStylesCss.followupDetails}><summary>{pick("More ways to study", "المزيد من طرق الدراسة")}</summary>
-        <div className={styles.followups}>{contextualTutorActions.slice(3).map(followupButton)}
+        <div className={styles.followups}>{contextualTutorActions.filter(({ mode }) => mode !== "visual").slice(3).map(followupButton)}
           {courseId && <Link className={styles.secondaryButton} href={"/practice?course=" + encodeURIComponent(courseId)}>{pick("Open course practice", "افتح تدريبات الدورة")}</Link>}
         </div>
         {nextSuggestions.length > 0 && <div className={styles.followups} aria-label={pick("Suggested course questions", "أسئلة مقترحة عن الدورة")}>{nextSuggestions.map(({ prompt, label }) =>
@@ -355,6 +414,7 @@ export function StudyChat({ courseId: providedCourseId, conversationId, initialP
         <div className={styles.actions}>
           <button type="button" className={styles.textButton} disabled={Boolean(current) || validating} onClick={() => uploader.current?.click()}><Paperclip size={17} aria-hidden />{validating ? pick("Checking files…", "جارٍ فحص الملفات…") : pick("Attach", "إرفاق")}</button>
           <button type="button" className={styles.textButton} disabled={Boolean(current)} onClick={() => setDictating(true)}><Mic size={17} aria-hidden />{pick("Dictate", "إملاء")}</button>
+          <button type="button" className={styles.toggleButton} aria-pressed={webSearch} disabled={Boolean(current)} onClick={() => setWebSearch((value) => !value)}><Globe size={16} aria-hidden />{pick("Web search", "بحث الويب")}</button>
         </div>
         <div className={teachingStylesCss.mode}><Combobox label={pick("Teaching style", "أسلوب الشرح")} value={chosenMode}
           options={teachingStyles.map(({ value, en, ar }) => ({ value, label: pick(en, ar) }))}

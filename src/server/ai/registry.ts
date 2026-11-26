@@ -33,9 +33,9 @@ const knownIds: Record<Capability, readonly string[]> = {
   // Preserve tutor-friendly priorities. Privacy-sensitive uploads use the Gemma routes.
   chat: [
     "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free",
-    "inclusionai/ling-3.2-flash:free", "baidu/ernie-5.5-flash-preview:free",
-    "thinkingmachines/inkling-2-small:free", "particle-ai/particle-1:free",
-    "recursive/flint-v1.0:free", "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-super-vl:free", "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free", "inclusionai/ling-3.2-flash:free",
+    "recursive/flint-v1.0:free", "thinkingmachines/inkling-2-small:free",
     "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3.5-lightning:free",
     "cohere/north-mini-code:free", "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "liquid/lfm-3-1.7b:free",
@@ -43,8 +43,8 @@ const knownIds: Record<Capability, readonly string[]> = {
   image: ["recraft/recraft-v4.1-flash-v2:free"],
   speech: ["fish-audio/s2.1-pro-free:free", "heygen/heygen-voice-1-turbo:free"],
   decision: [
-    "perplexity/pplx-decider-flash-v1.3:free", "perplexity/pplx-decider-v1.3:free",
-    "respan/span-01-lite:free",
+    "perplexity/pplx-decider-v1.3:free", "perplexity/pplx-decider-flash-v1.3:free",
+    "antdigital/lingdt-decision-fast-1.0:free", "respan/span-01-lite:free",
   ],
   embedding: [
     "nvidia/nemotron-3.5-embed-1b:free", "nvidia/nemotron-3.5-embed-8b:free",
@@ -85,6 +85,25 @@ const details: Record<Capability, string> = {
   chat: "Tutor chat", image: "Study illustrations", speech: "Read tutor replies aloud",
   decision: "Review answer coverage", embedding: "Semantic search", rerank: "Search result ranking",
 };
+const modelDetails: Record<string, string> = {
+  "recraft/recraft-v4.1-flash-v2:free": "Text-in-image study diagrams",
+  "heygen/heygen-voice-1-turbo:free": "Low-latency 44.1 kHz multilingual voice",
+  "fish-audio/s2.1-pro-free:free": "Expressive MP3 speech synthesis",
+  "nvidia/nemotron-3.5-embed-1b:free": "2048-dim multimodal search embeddings",
+  "nvidia/nemotron-3.5-embed-8b:free": "4096-dim high-precision embeddings",
+  "nvidia/nemotron-3.5-rerank-8b:free": "Neural search result reranker",
+  "antdigital/lingdt-decision-fast-1.0:free": "Fast calibrated rubric probabilities",
+  "perplexity/pplx-decider-v1.3:free": "High-accuracy answer verification",
+  "perplexity/pplx-decider-flash-v1.3:free": "Fast answer verification",
+  "nvidia/nemotron-3.5-super-vl:free": "Multimodal document & visual tutor",
+  "inclusionai/ling-3.2-flash:free": "1M context vision-language tutor",
+  "liquid/lfm-3-1.7b:free": "Tutor chat. The provider may use prompts for training.",
+};
+const multimodalChatIds = new Set([
+  "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free", "inclusionai/ling-3.2-flash:free",
+  "particle-ai/particle-1:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+]);
 const metadataTtl = 5 * 60_000;
 const failureTtl = 15_000;
 const origin = "https://openrouter.ai";
@@ -110,11 +129,10 @@ export function readFreeModels(data: unknown, kind: Capability, now = Date.now()
       || !model.endpoints.includes(inferencePaths[kind]) || !inputs.includes("text") || !outputs.includes(outputByKind[kind])
       || (model.expiration_date && model.expiration_date <= cutoff)) continue;
 
-    // Only permit personal image/video inputs on the reviewed Gemma adapter variants.
-    const media = kind === "chat" && model.id.startsWith("google/gemma-4-")
+    // Only permit multimodal inputs on reviewed non-training-retaining free routes.
+    const media = kind === "chat" && multimodalChatIds.has(model.id)
       ? (["image", "video"] as const).filter((type) => inputs.includes(type)) : [];
-    const detail = model.id === "liquid/lfm-3-1.7b:free"
-      ? "Tutor chat. The provider may use prompts for training." : details[kind];
+    const detail = modelDetails[model.id] ?? details[kind];
     verified.set(model.id, {
       id: model.id, name: model.name.replace(/ \(free\)$/i, ""), kind, cost: "free", provider: model.id.split("/")[0],
       inputs, outputs, media, detail, availability: "available", contextLength: model.context_length || null,

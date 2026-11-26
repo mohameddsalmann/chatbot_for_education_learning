@@ -31,7 +31,8 @@ export const chatSchema = z.object({
   messages: z.array(message).min(1).max(24),
   courseId: identifier.optional(), conversationId: identifier.optional(),
   mode: z.enum(chatModes).default("auto"),
-  model: modelSchema, temperature: z.number().min(0).max(2).optional(),
+  webSearch: z.boolean().optional(),
+  model: modelSchema, embeddingModel: modelSchema, reranker: modelSchema, temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().min(256).max(4096).optional(), language: languageSchema.optional(),
 }).strict().refine(({ messages }) => messages.at(-1)?.role === "user"
   && messages.reduce((total, entry) => total + entry.content.length, 0) <= 75_000);

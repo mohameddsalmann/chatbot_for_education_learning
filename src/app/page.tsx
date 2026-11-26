@@ -10,9 +10,9 @@ export default async function Home() {
   const lang = await getLanguage();
   const t = (en: string, ar: string) => tr(lang,en,ar);
   const actions = [
-    { url: "/practice", icon: GraduationCap, title: t("Prepare for an exam", "استعد للامتحان"), detail: t("Practice with questions from your course.", "تدرّب بأسئلة من مواد دورتك.") },
-    { url: "/chat", icon: MessageCircle, title: t("Ask AI Tutor", "اسأل المعلّم الذكي"), detail: t("Get an explanation or work through a question.", "احصل على شرح أو حلّ سؤال خطوة بخطوة.") },
-    { url: "/progress", icon: ChartNoAxesColumn, title: t("Review progress", "راجع تقدّمك"), detail: t("See what you’ve practiced and what to revisit.", "راجع ما تدرّبت عليه وما يحتاج إلى مراجعة.") },
+    { url: "/practice", icon: GraduationCap, title: t("Prepare for an exam", "استعد للامتحان"), detail: t("Take a 3-question Quick Quiz with instant source explanations.", "خُض اختباراً سريعاً من ٣ أسئلة مع شرح فوري بالمصادر.") },
+    { url: "/chat", icon: MessageCircle, title: t("Ask AI Tutor", "اسأل المعلّم الذكي"), detail: t("Search the web with visual sources or work through any question.", "ابحث في الويب بمصادر مصوّرة أو حلّ أي سؤال خطوة بخطوة.") },
+    { url: "/progress", icon: ChartNoAxesColumn, title: t("Review progress", "راجع تقدّمك"), detail: t("See weak topics, mastery status, and your recommended next step.", "تعرّف إلى الموضوعات الأضعف ومستوى الإتقان وخطوتك التالية.") },
   ];
   return <div className="page-width home">
     <section className="hero" aria-labelledby="home-intro">
@@ -28,13 +28,13 @@ export default async function Home() {
         <li><span className="sequence-icon"><GraduationCap size={19} aria-hidden="true" /></span><span>{t("Practice and save your progress", "تدرّب واحفظ تقدّمك")}</span></li>
       </ol>
     </section>
-    <section className="home-journeys" aria-label={t("Ways to study","طرق الدراسة")}>
+    <FirstVisitHelp lang={lang} />
+    <HomeActivity lang={lang} />
+    <section className="home-journeys home-activity" aria-label={t("Ways to study","طرق الدراسة")}>
       {actions.map(({url, icon: Icon, title, detail}) => <Link key={url} className="card study-card" href={url}>
         <span className="icon-tile"><Icon size={19} aria-hidden="true" /></span><strong>{title}</strong><span>{detail}</span><ArrowUpRight className="card-arrow" size={17} aria-hidden="true" />
       </Link>)}
     </section>
-    <HomeActivity lang={lang} />
     <Link className="text-link optional-example" href="/courses/sample">{t("Explore the pre-authored example lesson","تصفّح الدرس النموذجي المُعد مسبقاً")}</Link>
-    <FirstVisitHelp lang={lang} />
   </div>;
 }

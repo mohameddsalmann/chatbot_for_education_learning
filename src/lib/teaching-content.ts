@@ -134,3 +134,17 @@ export function plainTeachingAnswer(answer: string) {
     }
   })].filter(Boolean).join("\n\n");
 }
+
+/** Strips citation brackets and Markdown punctuation so TTS engines read clean natural prose. */
+export function speechTeachingText(answer: string) {
+  return plainTeachingAnswer(answer)
+    .replace(/\[(?:S|W)\d+\]/gu, "")
+    .replace(/```[^\n]*\n?([\s\S]*?)```/gu, "$1")
+    .replace(/^#{1,6}\s+/gmu, "")
+    .replace(/^\|(?:\s*:?-+:?\s*\|)+\s*$/gmu, "")
+    .replace(/\|/gu, ", ")
+    .replace(/[*_`~>$]/gu, "")
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}

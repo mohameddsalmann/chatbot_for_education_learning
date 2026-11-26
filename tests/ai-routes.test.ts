@@ -4,7 +4,7 @@ import { WorkspaceError } from "../src/server/workspace/errors";
 const fixture = vi.hoisted(() => ({
   requireActor: vi.fn(), authorizeAttempt: vi.fn(), recordModelHealth: vi.fn(), beginAction: vi.fn(), replayQuiz: vi.fn(),
   authorizeConversation: vi.fn(), authorizeTopic: vi.fn(), contextualTutorSources: vi.fn(), saveTutorTurn: vi.fn(), saveGeneratedQuiz: vi.fn(),
-  retrieveCourseSources: vi.fn(), getCourseSources: vi.fn(),
+  retrieveCourseSources: vi.fn(), getCourseSources: vi.fn(), searchWebAndImages: vi.fn(),
 }));
 
 vi.mock("@/server/auth/session", () => ({
@@ -21,6 +21,9 @@ vi.mock("@/server/workspace/learning", () => ({
 }));
 vi.mock("@/server/rag/retrieval", () => ({
   retrieveCourseSources: fixture.retrieveCourseSources, getCourseSources: fixture.getCourseSources,
+}));
+vi.mock("@/server/ai/web-search", () => ({
+  searchWebAndImages: fixture.searchWebAndImages,
 }));
 vi.mock("@/server/documents/storage", () => ({ validatePdfBytes: () => undefined }));
 
@@ -85,6 +88,7 @@ beforeEach(() => {
   fixture.authorizeTopic.mockResolvedValue({ id: "owned-topic", title: "Spaced practice", courseId: "course-1" });
   fixture.getCourseSources.mockResolvedValue([source]);
   fixture.retrieveCourseSources.mockResolvedValue([source]);
+  fixture.searchWebAndImages.mockResolvedValue([]);
   fixture.saveTutorTurn.mockResolvedValue({ conversationId: "new-conversation" });
   fixture.saveGeneratedQuiz.mockResolvedValue({
     id: "quiz-id", title: "Spaced practice",
@@ -284,6 +288,24 @@ describe("Next AI route contracts with provider and persistence doubles", () => 
     expect(data.quiz.questions[0]).not.toHaveProperty("answer");
     expect(data.quiz.questions[0]).not.toHaveProperty("explanation");
     expect(data.quiz.questions[0]).toMatchObject({ id: "question-id", options: ["True", "False"] });
+  });
+
+  it("searches external web sources separately from PDF citations when webSearch is enabled", async () => {
+    const webSource = {
+      id: "web-1", label: "W1", title: "Photosynthesis", url: "https://en.wikipedia.org/wiki/Photosynthesis",
+      snippet: "Light-dependent reactions in chloroplasts.", domain: "en.wikipedia.org",
+      imageUrl: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Leaf.png/640px-Leaf.png", license: "CC BY-SA 4.0",
+    };
+    fixture.searchWebAndImages.mockResolvedValueOnce([webSource]);
+    streamReply = "Photosynthesis captures light energy [W1].";
+    const response = await chat(json("chat", { messages: [{ role: "user", content: "Explain photosynthesis" }], webSearch: true }));
+    expect(response.status).toBe(200);
+    const events = (await response.text()).split("\n\n").filter(Boolean);
+    expect(events[0]).toBe('data: {"content":"Photosynthesis captures light energy [W1]."}');
+    expect(JSON.parse(events[1].slice(6))).toMatchObject({ citations: [], webSources: [webSource], conversationId: "new-conversation" });
+    expect(fixture.saveTutorTurn).toHaveBeenCalledWith(actor.id, expect.objectContaining({
+      citations: [], webSources: [webSource],
+    }), action);
   });
 
   it("replays a saved quiz without retrieving or generating again", async () => {

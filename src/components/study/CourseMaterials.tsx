@@ -14,8 +14,8 @@ import styles from "./study.module.css";
 
 const statusText: Record<DocumentStatus, [string, string]> = {
   UPLOADING: ["Upload incomplete", "الرفع غير مكتمل"], PENDING: ["Uploaded", "تم الرفع"],
-  EXTRACTING: ["Extracting text", "استخراج النص"], CHUNKING: ["Preparing passages", "إعداد المقاطع"],
-  EMBEDDING: ["Creating semantic embeddings", "إنشاء التضمينات الدلالية"], INDEXING: ["Verifying the search index", "التحقق من فهرس البحث"],
+  EXTRACTING: ["Reading pages", "قراءة الصفحات"], CHUNKING: ["Preparing sections", "إعداد الأجزاء"],
+  EMBEDDING: ["Building smart search", "بناء البحث الذكي"], INDEXING: ["Finishing search index", "إنهاء فهرس البحث"],
   PREPARING_SUGGESTIONS: ["Preparing study prompts", "إعداد أسئلة المذاكرة"], READY: ["Ready for study", "جاهز للدراسة"],
   FAILED: ["Needs attention", "يحتاج إلى مراجعة"], OCR_REQUIRED: ["Needs text recognition", "يتطلب التعرّف على النص"],
   DELETING: ["Removing file", "جارٍ إزالة الملف"],
@@ -62,14 +62,14 @@ function ProcessingDetails({ entry, language, active, paused }: {
     <div className={uploadStyles.counters}>
       {!!entry.pageCount && <span>{t(`${number.format(entry.pageCount)} pages extracted`, `صفحات مستخرجة ${number.format(entry.pageCount)}`)}</span>}
       {!!job?.totalChunks && (indexed
-        ? <span>{t(`${number.format(job.totalChunks)} passages indexed`, `مقاطع مفهرسة ${number.format(job.totalChunks)}`)}</span>
-        : <span>{t(`${number.format(job.processedChunks)} of ${number.format(job.totalChunks)} passages embedded`, `تم تضمين ${number.format(job.processedChunks)} من ${number.format(job.totalChunks)} مقاطع`)}</span>)}
+        ? <span>{t(`${number.format(job.totalChunks)} sections indexed`, `أجزاء مفهرسة ${number.format(job.totalChunks)}`)}</span>
+        : <span>{t(`${number.format(job.processedChunks)} of ${number.format(job.totalChunks)} sections prepared`, `تم تجهيز ${number.format(job.processedChunks)} من ${number.format(job.totalChunks)} أجزاء`)}</span>)}
       {elapsed && <span>{t(`Elapsed ${elapsed}`, `الوقت المنقضي ${elapsed}`)}</span>}
     </div>
     {active && !paused && <progress aria-label={t("Processing progress", "تقدّم المعالجة")}
       max={entry.status === "EMBEDDING" ? job?.totalChunks || undefined : undefined}
       value={entry.status === "EMBEDDING" && job?.totalChunks ? job.processedChunks : undefined} />}
-    {step > 0 && <details open={active || undefined}>
+    {step > 0 && <details open={isPending(entry.status) || undefined}>
       <summary>{t("Processing stages", "مراحل المعالجة")}</summary>
       <div className={uploadStyles.stages} role="list">
         {stages.slice(0, -1).map((stage, index) => {
@@ -280,18 +280,20 @@ export function CourseMaterials({ courseId, initialDocuments, activeDocumentId, 
     {!loading && !error && !documents.length && <p className={styles.hint}>{t("This course has no documents yet.", "لا توجد مستندات في هذه الدورة بعد.")}</p>}
     <ul className={styles.materialList}>{documents.map((entry) => {
       const stage = statusText[entry.status][language === "ar" ? 1 : 0];
+      const pendingStep = stages.indexOf(entry.status) + 1;
+      const totalSteps = stages.length - 1;
       const statusNotice = entry.status === "UPLOADING" || isPending(entry.status) ? paused[entry.id] : undefined;
       const waitingForFile = entry.status === "UPLOADING" && (statusNotice || entry.id === upload.reservedId) && !upload.busy;
       const needsRetry = entry.status === "FAILED" || isPending(entry.status) && statusNotice;
       return <li key={entry.id} data-current={entry.id === activeDocumentId ? "true" : undefined}>
         <FileText size={21} aria-hidden /><div>
           <h3 dir="auto">{entry.title}</h3>
-          <p className={styles.hint} role="status">{entry.id === upload.reservedId && upload.busy ? t("Receiving PDF", "جارٍ استقبال ملف PDF") : paused[entry.id] && isPending(entry.status) ? t("Processing paused", "المعالجة متوقفة مؤقتاً") : stage}</p>
+          <p className={styles.hint} role="status">{entry.id === upload.reservedId && upload.busy ? t("Receiving PDF", "جارٍ استقبال ملف PDF") : paused[entry.id] && isPending(entry.status) ? t("Processing paused", "المعالجة متوقفة مؤقتاً") : isPending(entry.status) ? t(`Preparing your PDF (step ${pendingStep} of ${totalSteps})`, `جارٍ تجهيز ملفك (الخطوة ${pendingStep} من ${totalSteps})`) : stage}</p>
           <ProcessingDetails entry={entry} language={language} active={working === entry.id && isPending(entry.status)} paused={!!paused[entry.id]} />
           {entry.error && <p className={styles.hint}>{entry.error}</p>}
           {statusNotice && <p className={styles.error} role="alert">{statusNotice.message}</p>}
           <div className={styles.actions}>
-            {!["UPLOADING", "DELETING"].includes(entry.status) && <Link className={styles.textButton} href={"/documents/" + encodeURIComponent(entry.id)}>{t("View PDF", "اعرض الملف")}</Link>}
+            {!["UPLOADING", "DELETING"].includes(entry.status) && <Link className={styles.secondaryButton} href={"/documents/" + encodeURIComponent(entry.id)}>{t("View PDF", "اعرض الملف")}</Link>}
             {waitingForFile && <>
               <button type="button" className={styles.secondaryButton} disabled={!!working || discarding === entry.id} onClick={() => {
                 upload.selectResume(entry);

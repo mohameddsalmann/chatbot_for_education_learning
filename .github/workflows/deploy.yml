@@ -52,7 +52,7 @@ jobs:
             const { framework, files } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             if (framework?.slug !== "nextjs" || !Array.isArray(files)) throw new Error("Vercel did not detect the Next.js application.");
             const paths = files.map(file => (typeof file === "string" ? file : file.path).replaceAll("\\", "/"));
-            if (paths.some(path => /(^|\/)\.env(\.|$)|^data\//.test(path))) throw new Error("Deployment contains a local environment or legacy data file.");
+            if (paths.some(path => /(^|\/)\.env(\.|$)|(^|\/)\.neon$|^data\//.test(path))) throw new Error("Deployment contains a local environment, Neon context, or legacy data file.");
             console.log(`Vercel detected Next.js and selected ${paths.length} source files.`);
           '
           env_file=$(mktemp)
@@ -64,9 +64,13 @@ jobs:
           node - "$env_file" <<'NODE'
           const entries = require('node:fs').readFileSync(process.argv[2], 'utf8').trim().split(/\n(?=\{)/);
           const names = new Set(entries.flatMap(json => JSON.parse(json).envs.map(entry => entry.key)));
-          const required = ['DATABASE_URL', 'BLOB_READ_WRITE_TOKEN', 'BETTER_AUTH_SECRET'];
+          const required = ['DATABASE_URL', 'BETTER_AUTH_SECRET'];
           if (process.env.FIS_DEPLOY_TARGET === 'production') required.push('BETTER_AUTH_URL');
           const missing = required.filter(name => !names.has(name));
+          const hasPrivateStorage = names.has('BLOB_READ_WRITE_TOKEN') || (
+            names.has('AWS_ENDPOINT_URL_S3') && names.has('AWS_ACCESS_KEY_ID') && names.has('AWS_SECRET_ACCESS_KEY')
+          );
+          if (!hasPrivateStorage) missing.push('BLOB_READ_WRITE_TOKEN or Neon/S3 storage credentials');
           const hasGemini = (
             names.has('GEMINI_PRIMARY_FREE_TIER_CONFIRMED')
             && ['GEMINI_API_KEY_PRIMARY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY'].some(name => names.has(name))

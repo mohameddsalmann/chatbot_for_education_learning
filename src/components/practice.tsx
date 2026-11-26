@@ -43,8 +43,8 @@ function readQuizAnswers(id: string): Record<string, string> {
   catch { return {}; }
 }
 
-function QuestionInput({ question, index, value, onChange, lang, disabled }: {
-  question: Question; index: number; value: string; onChange: (value: string)=>void; lang: Language; disabled: boolean;
+function QuestionInput({ question, index, value, onChange, lang, disabled, outcome }: {
+  question: Question; index: number; value: string; onChange: (value: string)=>void; lang: Language; disabled: boolean; outcome?: Feedback;
 }) {
   return <fieldset className="card stack quiz-question" disabled={disabled}>
     <legend>{index+1}. {question.prompt}</legend>
@@ -52,6 +52,7 @@ function QuestionInput({ question, index, value, onChange, lang, disabled }: {
       question.options.map((option)=><label className="row quiz-option" key={option}>
         <input required type="radio" name={question.id} value={option} checked={value===option} onChange={()=>onChange(option)} /><span>{option}</span>
       </label>)}
+    {outcome && <p className={outcome.correct && !outcome.reviewRequired ? "status-box row" : "error-line row"}><span>{outcome.reviewRequired ? tr(lang, "Review required", "تحتاج إلى مراجعة") : outcome.correct ? tr(lang, "✓ Correct", "✓ إجابة صحيحة") : tr(lang, "Needs review", "تحتاج إلى مراجعة")}</span>{(!outcome.correct || outcome.reviewRequired) && <a className="text-link" href="#quiz-feedback">{tr(lang, "Read explanation", "اقرأ الشرح")}</a>}</p>}
   </fieldset>;
 }
 
@@ -177,14 +178,8 @@ export function Practice({ lang, courseId, topicId, attemptId, quizId, sample }:
     rememberQuiz(course, quiz.id);
     requestAnimationFrame(() => quizHeading.current?.focus());
   }
-  return <div className="page-width content-page tight stack">
-    <h1 className="page-title">{t("Practice questions","أسئلة التدريب")}</h1>
-    <div className="row" aria-label={t("Practice options","خيارات التدريب")}>
-      <Button variant={mode==="course"?"primary":"secondary"} aria-pressed={mode==="course"} onClick={()=>setMode("course")}>{t("Quiz my course","اختبرني في دورتي")}</Button>
-      <Button variant={mode==="sample"?"primary":"quiet"} aria-pressed={mode==="sample"} onClick={()=>setMode("sample")}>{t("Example quiz","اختبار نموذجي")}</Button>
-    </div>
-    {mode==="sample" ? <PreparedQuiz lang={lang} /> : <>
-      <form className="card stack" onSubmit={generate} onInvalid={() => { if (quizSettings.current) quizSettings.current.open = true; }}>
+  const quizActive = Boolean(quiz || feedback);
+  const quizGeneratorForm = <form className={quizActive ? "stack disclosure-body" : "card stack"} onSubmit={generate} onInvalid={() => { if (quizSettings.current) quizSettings.current.open = true; }}>
         <h2 className="section-title">{t("Quick Quiz","اختبار سريع")}</h2>
         <p className="muted">{t("Start with three mixed questions from your course sources.","ابدأ بثلاثة أسئلة متنوّعة من مصادر دورتك.")}</p>
         <AiStatus status={aiStatus} lang={lang} sampleHref="/practice?sample=1" />
@@ -201,18 +196,26 @@ export function Practice({ lang, courseId, topicId, attemptId, quizId, sample }:
           </div>
         </details>
         <div className="row"><Button type="submit" disabled={busy||loadingSaved||!course}>{busy ? t("Working…","جارٍ التنفيذ…") : t("Start Quick Quiz","ابدأ اختباراً سريعاً")}</Button></div>
-      </form>
+      </form>;
+  return <div className="page-width content-page tight stack">
+    <h1 className="page-title">{t("Practice questions","أسئلة التدريب")}</h1>
+    <div className="row" aria-label={t("Practice options","خيارات التدريب")}>
+      <Button variant={mode==="course"?"primary":"secondary"} aria-pressed={mode==="course"} onClick={()=>setMode("course")}>{t("Quiz my course","اختبرني في دورتي")}</Button>
+      <Button variant={mode==="sample"?"primary":"quiet"} aria-pressed={mode==="sample"} onClick={()=>setMode("sample")}>{t("Example quiz","اختبار نموذجي")}</Button>
+    </div>
+    {mode==="sample" ? <PreparedQuiz lang={lang} /> : <>
+      {quizActive ? <details className="card study-disclosure"><summary>{t("Start a new quiz or change options", "ابدأ اختباراً جديداً أو عدّل الخيارات")}</summary>{quizGeneratorForm}</details> : quizGeneratorForm}
       {loadingSaved && <p role="status" className="muted">{t("Opening saved quiz…", "جارٍ فتح الاختبار المحفوظ…")}</p>}
       {quiz && <form className="stack" onSubmit={submit}>
         <h2 className="section-title" tabIndex={-1} ref={quizHeading}>{quiz.title}</h2>
-        {quiz.questions.map((question,index)=><QuestionInput key={question.id} question={question} index={index} value={answers[question.id]||""} onChange={(value) => {
+        {quiz.questions.map((question,index)=><QuestionInput key={question.id} question={question} index={index} value={answers[question.id]||""} outcome={feedback?.find((item)=>item.questionId===question.id)} onChange={(value) => {
           const next = { ...answers, [question.id]: value };
           setAnswers(next); writeStudyDraft("quiz:" + quiz.id, JSON.stringify(next));
         }} lang={lang} disabled={!!feedback} />)}
         {!feedback && <div className="row"><Button type="submit" disabled={busy}>{t("Save attempt and review","احفظ المحاولة وراجعها")}</Button></div>}
       </form>}
       {error && <p role="alert" className="error-line">{error}</p>}
-      {feedback && <section className="card stack" aria-live="polite">
+      {feedback && <section id="quiz-feedback" className="card stack" aria-live="polite">
         <h2 className="section-title">{t("Feedback","الملاحظات")}{score && " · "+score.score+" / "+score.total}</h2>
         {feedback.map((item,index)=><article className="stack" key={item.questionId}>
           <b>{index+1}. {item.reviewRequired ? t("Review required","تحتاج إلى مراجعة") : item.correct ? t("Correct","صحيح") : t("Review this answer","راجع الإجابة")}</b>

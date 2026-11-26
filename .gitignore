@@ -15,3 +15,4 @@ coverage/
 Thumbs.db
 __pycache__/
 *.py[cod]
+.neon

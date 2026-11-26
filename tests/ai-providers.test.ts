@@ -223,6 +223,45 @@ describe("Google Gen AI SDK adapter", () => {
       { content: { parts: [{ text: "physics" }] }, outputDimensionality: 2048 },
     ] } });
   });
+
+  it("discovers Gemini free-tier image and speech routes and decodes inline image and PCM audio outputs", async () => {
+    verifiedGeminiKeys();
+    const calls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const { pathname } = new URL(String(input));
+      const [id, action] = pathname.split("/models/")[1].split(":");
+      if (!action) {
+        return Response.json({
+          name: `models/${id}`, inputTokenLimit: 8192, outputTokenLimit: 16384,
+          supportedGenerationMethods: id.includes("embedding") ? ["embedContent"] : ["generateContent"],
+        });
+      }
+      calls.push(`${id}:${action}`);
+      if (id.includes("image")) {
+        return Response.json({
+          candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ inlineData: { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUg==" } }] } }],
+        });
+      }
+      return Response.json({
+        candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: Buffer.from([1, 0, 2, 0]).toString("base64") } }] } }],
+      });
+    };
+    const adapter = new GeminiProvider((key) => new GoogleGenAI({
+      apiKey: key, vertexai: false,
+      httpOptions: { baseUrl: "https://generativelanguage.googleapis.com", apiVersion: "v1beta", retryOptions: { attempts: 1 }, fetch: fetcher },
+    }));
+    const gateway = new FreeAiGateway(routerFixture().adapter, [adapter]);
+    expect((await adapter.models("image")).map(({ id }) => id)).toEqual(["google/gemini-3.1-flash-lite-image", "google/gemini-2.5-flash-image"]);
+    expect((await adapter.models("speech")).map(({ id }) => id)).toEqual(["google/gemini-3.8-flash-lite-tts", "google/gemini-2.5-flash-preview-tts"]);
+    expect((await adapter.models("embedding")).map(({ id }) => id)).toEqual(["google/gemini-embedding-2", "google/gemini-embedding-001"]);
+    const img = await gateway.run("image", () => ({ prompt: "Draw Hooke's law" }), (res) => res.json(), { ...options(), allowFallback: false });
+    expect(img.result.data[0].b64_json).toBe("iVBORw0KGgoAAAANSUhEUg==");
+    const audio = await gateway.run("speech", () => ({ input: "Hello" }), async (res) => ({
+      type: res.headers.get("content-type"), size: (await res.arrayBuffer()).byteLength,
+    }), { ...options(), allowFallback: false });
+    expect(audio.result).toEqual({ type: "audio/pcm;rate=24000", size: 4 });
+    expect(calls).toEqual(["gemini-3.1-flash-lite-image:generateContent", "gemini-3.8-flash-lite-tts:generateContent"]);
+  });
 });
 
 describe("Groq Free plan adapter", () => {

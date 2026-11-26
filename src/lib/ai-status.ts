@@ -2,6 +2,7 @@ import { RequestError } from "./http";
 
 export type AiAvailabilityState = "available" | "busy" | "daily_exhausted" | "unavailable";
 export type AiFeature = "chat" | "quiz" | "speech";
+export type AiSpecialistFeature = "image" | "embedding" | "rerank" | "decision";
 
 export interface AiFeatureStatus {
   state: AiAvailabilityState;
@@ -18,6 +19,7 @@ export interface AiDiagnostics {
 
 export interface AiStatusResponse {
   features: Record<AiFeature, AiFeatureStatus>;
+  specialistFeatures?: Record<AiSpecialistFeature, AiFeatureStatus>;
   diagnostics?: AiDiagnostics | null;
   catalog?: AiCatalog;
 }
@@ -26,7 +28,7 @@ export type AiGateway = "gemini" | "groq" | "openrouter" | "xai";
 export interface AiCatalog {
   status: string;
   models: { id: string; name: string; kind: string; cost: string; detail: string; provider?: string; gateway?: AiGateway }[];
-  providers?: Record<AiGateway, { status: string }>;
+  providers?: Record<AiGateway, { status: string; credential?: string }>;
 }
 
 export function isDailyCapacity(category?: string | null) {

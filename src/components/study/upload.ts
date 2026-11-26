@@ -28,7 +28,7 @@ export interface CourseDocument {
 }
 
 interface DocumentPayload { document: CourseDocument; job?: DocumentJob | null }
-export interface UploadIntent { document: CourseDocument; pathname: string }
+export interface UploadIntent { document: CourseDocument; pathname: string; uploadMode?: "blob" | "s3" }
 export interface TransferProgress { loaded: number; total: number }
 
 export class DocumentRequestError extends Error {
@@ -99,6 +99,28 @@ function uploadForm(form: FormData, language: StudyLanguage, signal: AbortSignal
   });
 }
 
+function putPresignedPdf(url: string, file: File, language: StudyLanguage, signal: AbortSignal, onProgress: (event: TransferProgress) => void) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const request = new XMLHttpRequest();
+    const abort = () => request.abort();
+    request.upload.addEventListener("progress", ({ loaded, total, lengthComputable }) => {
+      if (lengthComputable && total > 0) onProgress({ loaded, total });
+    });
+    request.addEventListener("load", () => {
+      if (request.status >= 200 && request.status < 300) resolve();
+      else reject(new DocumentRequestError(request.status, language === "ar" ? "تعذّر رفع الملف إلى التخزين الخاص." : "Direct upload to private storage failed.", null));
+    });
+    request.addEventListener("error", () => reject(new TypeError("Upload connection interrupted")));
+    request.addEventListener("abort", () => reject(signal.reason));
+    request.addEventListener("loadend", () => signal.removeEventListener("abort", abort));
+    request.open("PUT", url);
+    request.setRequestHeader("Content-Type", "application/pdf");
+    signal.addEventListener("abort", abort, { once: true });
+    request.send(file);
+  });
+}
+
 export async function uploadCoursePdf(file: File, courseId: string, language: StudyLanguage, signal: AbortSignal, {
   onReserve, onProgress, previous, requestKey,
 }: { onReserve: (intent: UploadIntent) => void; onProgress: (event: TransferProgress) => void; previous?: UploadIntent; requestKey: string }) {
@@ -121,6 +143,15 @@ export async function uploadCoursePdf(file: File, courseId: string, language: St
     form.set("uploadId", intent.document.id);
     form.set("file", file.type ? file : new File([file], file.name, { type: "application/pdf" }));
     return fromPayload(await uploadForm(form, language, signal, onProgress));
+  }
+
+  if (intent.uploadMode === "s3") {
+    const { uploadUrl } = await documentRequest<{ uploadUrl: string }>("/api/documents/uploads/token", language, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentId: intent.document.id }), signal,
+    });
+    await putPresignedPdf(uploadUrl, file, language, signal, onProgress);
+    return finalizeCoursePdf(intent.document.id, language, signal);
   }
 
   const { upload } = await import("@vercel/blob/client");
