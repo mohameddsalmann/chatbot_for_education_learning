@@ -71,7 +71,16 @@ export function StudySessionProvider({ language, children }: { language: Languag
       if (guest.error?.status === 429) {
         throw new Error(tr(language, "Guest sign-in is temporarily limited.", "تم تقييد دخول الضيوف مؤقتاً.") + " " + wait());
       }
-      if (guest.error) throw new Error(guest.error.message || "Guest session unavailable.");
+      if (guest.error) {
+        if (guest.error.status === 503 || guest.error.status === 500) {
+          throw new Error(tr(language,
+            "Guest sign-in is not set up on this server yet. The prepared sample course still works; ask the site owner to configure authentication.",
+            "دخول الضيوف غير مُعدّ على هذا الخادم بعد. ما زالت الدورة النموذجية تعمل؛ اطلب من مالك الموقع إعداد المصادقة."));
+        }
+        const detail = guest.error.message || (guest.error as { error?: unknown }).error;
+        throw new Error(typeof detail === "string" && detail ? detail
+          : tr(language, "Guest session unavailable. Try again.", "جلسة الضيف غير متاحة. حاول مرة أخرى."));
+      }
     })();
     try { await opening.current; } finally { opening.current = null; }
   }, [language]);

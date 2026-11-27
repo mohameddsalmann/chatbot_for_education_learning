@@ -33,7 +33,8 @@ export function requireSameOrigin(request: Request) {
   const origin = request.headers.get("Origin");
   const allowed = [new URL(request.url).origin];
   for (const url of [process.env.BETTER_AUTH_URL, process.env.APP_URL]) {
-    if (url) allowed.push(new URL(url).origin);
+    if (!url?.trim()) continue;
+    try { allowed.push(new URL(url.trim()).origin); } catch { /* Ignore malformed env URL. */ }
   }
   if (origin && !allowed.includes(origin)) throw new WorkspaceError(403, "This request origin is not allowed.");
 }

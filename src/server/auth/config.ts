@@ -33,15 +33,37 @@ function passwordResetSender() {
   };
 }
 
+const https = (host?: string) => host?.trim() ? `https://${host.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : undefined;
+const origin = (url?: string) => { try { return url?.trim() ? new URL(url.trim()).origin : undefined; } catch { return undefined; } };
+
+/** Canonical auth origin: explicit setting, then the Vercel production domain, then the deployment URL. */
+export function authBaseURL(env: NodeJS.ProcessEnv = process.env) {
+  return origin(env.BETTER_AUTH_URL) || origin(env.APP_URL)
+    || (env.VERCEL_ENV === "production" ? https(env.VERCEL_PROJECT_PRODUCTION_URL) : undefined)
+    || https(env.VERCEL_BRANCH_URL) || https(env.VERCEL_URL)
+    || `http://localhost:${env.PORT || 3000}`;
+}
+
+/** Every origin this deployment is legitimately served from, so Better Auth's origin check accepts them all. */
+export function authTrustedOrigins(env: NodeJS.ProcessEnv = process.env) {
+  const local = env.NODE_ENV === "production" && env.VERCEL ? [] : [3000, 3100, Number(env.PORT) || 3000]
+    .flatMap((port) => [`http://localhost:${port}`, `http://127.0.0.1:${port}`]);
+  return [...new Set([
+    authBaseURL(env), origin(env.BETTER_AUTH_URL), origin(env.APP_URL),
+    https(env.VERCEL_PROJECT_PRODUCTION_URL), https(env.VERCEL_BRANCH_URL), https(env.VERCEL_URL), ...local,
+  ].filter((value): value is string => Boolean(value)))];
+}
+
 function createAuth() {
   const secret = process.env.BETTER_AUTH_SECRET || process.env.AUTH_SECRET;
-  if (!secret || secret.length < 32) throw new WorkspaceError(503, "Workspace authentication is not configured.");
-  const baseURL = process.env.BETTER_AUTH_URL || process.env.APP_URL
-    || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+  if (!secret || secret.length < 32) {
+    throw new WorkspaceError(503, "Guest sign-in is not configured on this server: set BETTER_AUTH_SECRET (32+ characters).");
+  }
   const sendResetPassword = passwordResetSender();
   return betterAuth({
     appName: "FIS Learning",
-    baseURL,
+    baseURL: authBaseURL(),
+    trustedOrigins: authTrustedOrigins(),
     secret,
     database: prismaAdapter(database(), { provider: "postgresql" }),
     emailAndPassword: {
