@@ -80,7 +80,7 @@ export async function GET(request: Request) {
   const actor = await getActor(request.headers).catch(() => null);
   const [catalog, limits] = await Promise.all([
     gateway.catalog(personal ? undefined : async (scope) => {
-      const row = await database().aiProviderCooldown.findUnique({ where: { scope } });
+      const row = await database().aiProviderCooldown.findUnique({ where: { scope } }).catch(() => null);
       return row && row.until > now ? { ...row, status: row.status as AiErrorCode, retryCategory: row.retryCategory ?? undefined } : null;
     }).catch(() => null),
     learnerLimits(actor, now, day, minute).catch(() => []),

@@ -136,7 +136,8 @@ export function readFreeModels(data: unknown, kind: Capability, now = Date.now()
     verified.set(model.id, {
       id: model.id, name: model.name.replace(/ \(free\)$/i, ""), kind, cost: "free", provider: model.id.split("/")[0],
       inputs, outputs, media, detail, availability: "available", contextLength: model.context_length || null,
-      expires: model.expiration_date ?? undefined, structured: model.supported_parameters?.includes("response_format") ?? false,
+      expires: model.expiration_date ?? undefined,
+      structured: Boolean(model.supported_parameters?.some((param) => param === "response_format" || param === "structured_outputs")),
     });
   }
   return knownIds[kind].flatMap((id) => verified.get(id) ?? []);
@@ -159,7 +160,7 @@ export class OpenRouterRegistry {
 
   private async read(path: string): Promise<unknown> {
     const response = await this.request(origin + path, {
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(4000),
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);

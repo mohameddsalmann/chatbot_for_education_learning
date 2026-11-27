@@ -42,12 +42,16 @@ interface GeminiKey {
   confirmed: boolean;
 }
 
+function isConfirmedTrue(value?: string) {
+  return /^['"]?true['"]?$/i.test(value?.trim() ?? "");
+}
+
 function configuredKeys(): GeminiKey[] {
   const primary = process.env.GEMINI_API_KEY_PRIMARY?.trim() || process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim();
   const secondary = process.env.GEMINI_API_KEY_SECONDARY?.trim();
   return [
-    ...(primary ? [{ value: primary, confirmed: process.env.GEMINI_PRIMARY_FREE_TIER_CONFIRMED === "true" }] : []),
-    ...(secondary && secondary !== primary ? [{ value: secondary, confirmed: process.env.GEMINI_SECONDARY_FREE_TIER_CONFIRMED === "true" }] : []),
+    ...(primary ? [{ value: primary, confirmed: isConfirmedTrue(process.env.GEMINI_PRIMARY_FREE_TIER_CONFIRMED) }] : []),
+    ...(secondary && secondary !== primary ? [{ value: secondary, confirmed: isConfirmedTrue(process.env.GEMINI_SECONDARY_FREE_TIER_CONFIRMED) }] : []),
   ];
 }
 

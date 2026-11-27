@@ -17,6 +17,10 @@ function groqKey() {
   return process.env.GROQ_API_KEY?.trim() || process.env.Groq_API_KEY?.trim();
 }
 
+function isConfirmedTrue(value?: string) {
+  return /^['"]?true['"]?$/i.test(value?.trim() ?? "");
+}
+
 export class GroqProvider implements InferenceProvider {
   readonly id = "groq";
   private cache?: { key: string; expiresAt: number; result: Promise<AiModel[]> };
@@ -24,7 +28,7 @@ export class GroqProvider implements InferenceProvider {
   constructor(private readonly request: typeof fetch = fetch) {}
 
   configured() { return Boolean(groqKey()); }
-  enabled() { return this.configured() && process.env.GROQ_FREE_PLAN_CONFIRMED === "true"; }
+  enabled() { return this.configured() && isConfirmedTrue(process.env.GROQ_FREE_PLAN_CONFIRMED); }
 
   hasModel(kind: Capability, id: string) { return kind === "chat" && freeTextModels.some((model) => id === `groq/${model.id}`); }
 

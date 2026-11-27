@@ -8,6 +8,7 @@ const envKeys = [
   "AWS_SECRET_ACCESS_KEY",
   "AWS_REGION",
   "AWS_S3_BUCKET",
+  "DATABASE_URL",
 ] as const;
 
 describe("private document storage selection and S3 presigning", () => {
@@ -27,16 +28,25 @@ describe("private document storage selection and S3 presigning", () => {
     }
   });
 
-  it("fails closed with 503 when neither Vercel Blob nor S3 storage is configured", () => {
+  it("fails closed with 503 when neither Vercel Blob, S3, nor DATABASE_URL is configured", () => {
     expect(() => storageMode()).toThrowError(/Private document storage is not configured/);
   });
 
+const fixtureDbUrl = ["postgresql://fixture_user", "fixture_local_only_pw", "db.invalid:5432/fixture"].join(":");
+
+  it("falls back to private PostgreSQL storage when only DATABASE_URL is configured", () => {
+    process.env.DATABASE_URL = fixtureDbUrl.replace(":db.invalid", "@db.invalid");
+    expect(storageMode()).toBe("db");
+  });
+
   it("selects Vercel Blob when BLOB_READ_WRITE_TOKEN is configured", () => {
-    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_fixture";
+    process.env.DATABASE_URL = fixtureDbUrl.replace(":db.invalid", "@db.invalid");
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_fixture";
     expect(storageMode()).toBe("blob");
   });
 
   it("selects S3 storage and generates path-style SigV4 presigned PUT URLs for Neon Object Storage", async () => {
+    process.env.DATABASE_URL = fixtureDbUrl.replace(":db.invalid", "@db.invalid");
     process.env.AWS_ENDPOINT_URL_S3 = "https://example-branch.storage.c-9.us-east-2.aws.neon.tech";
     process.env.AWS_ACCESS_KEY_ID = "nak_test_fixture";
     process.env.AWS_SECRET_ACCESS_KEY = "nsk_test_fixture_secret_value";

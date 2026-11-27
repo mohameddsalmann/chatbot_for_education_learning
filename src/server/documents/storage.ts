@@ -17,7 +17,7 @@ export const documentFields = {
   job: { select: { state: true, processedChunks: true, totalChunks: true, createdAt: true, updatedAt: true } },
 } as const;
 
-export type StorageBackend = "blob" | "s3";
+export type StorageBackend = "blob" | "s3" | "db";
 
 export function blobOptions() {
   const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
@@ -58,6 +58,7 @@ function s3Client() {
 export function storageMode(): StorageBackend {
   if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) return "blob";
   if (s3Config()) return "s3";
+  if (process.env.DATABASE_URL?.trim()) return "db";
   throw new WorkspaceError(503, "Private document storage is not configured.");
 }
 
@@ -87,9 +88,17 @@ export async function presignS3Upload(pathname: string, sizeBytes: number) {
 }
 
 async function putStoredPdf(pathname: string, file: File) {
-  if (storageMode() === "blob") {
+  const mode = storageMode();
+  if (mode === "blob") {
     await put(pathname, file, {
       access: "private", addRandomSuffix: false, allowOverwrite: false, contentType: PDF, ...blobOptions(),
+    });
+    return;
+  }
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (mode === "db") {
+    await database().documentBlob.create({
+      data: { pathname, bytes: new Uint8Array(bytes), sizeBytes: bytes.byteLength, contentType: PDF },
     });
     return;
   }
@@ -97,16 +106,56 @@ async function putStoredPdf(pathname: string, file: File) {
   await client.send(new PutObjectCommand({
     Bucket: bucket,
     Key: pathname,
-    Body: Buffer.from(await file.arrayBuffer()),
+    Body: bytes,
     ContentType: PDF,
     ContentLength: file.size,
     IfNoneMatch: "*",
   }));
 }
 
+export async function appendDatabasePdfChunk(ownerId: string, id: string, offset: number, chunk: Uint8Array) {
+  if (!chunk.byteLength || chunk.byteLength > MAX_SERVER_UPLOAD_BYTES) {
+    throw new WorkspaceError(400, "Invalid PDF upload chunk size.");
+  }
+  if (offset === 0) validatePdfBytes(chunk);
+  const doc = await ownedDocument(ownerId, id);
+  if (doc.status !== "UPLOADING" || Date.now() - doc.createdAt.getTime() > 60 * 60_000) {
+    throw new WorkspaceError(403, "This upload reservation has expired or is unavailable.");
+  }
+  if (offset < 0 || offset + chunk.byteLength > doc.sizeBytes) {
+    throw new WorkspaceError(422, "Uploaded PDF chunk exceeds the reserved file size.");
+  }
+  if (offset === 0) {
+    const payload = new Uint8Array(chunk.byteLength);
+    payload.set(chunk);
+    await database().documentBlob.upsert({
+      where: { pathname: doc.pathname },
+      create: { pathname: doc.pathname, bytes: payload, sizeBytes: payload.byteLength, contentType: PDF },
+      update: { bytes: payload, sizeBytes: payload.byteLength, contentType: PDF },
+    });
+    return;
+  }
+  const payload = Buffer.from(chunk);
+  const updated = await database().$executeRaw`
+    UPDATE "DocumentBlob"
+    SET "bytes" = "bytes" || ${payload}, "sizeBytes" = "sizeBytes" + ${payload.byteLength}
+    WHERE "pathname" = ${doc.pathname} AND "sizeBytes" = ${offset}
+  `;
+  if (!updated) throw new WorkspaceError(409, "Upload chunk offset did not match stored progress. Retry the upload.");
+}
+
 async function headStoredPdf(pathname: string) {
-  if (storageMode() === "blob") {
+  const mode = storageMode();
+  if (mode === "blob") {
     return head(pathname, blobOptions());
+  }
+  if (mode === "db") {
+    const row = await database().documentBlob.findUnique({
+      where: { pathname },
+      select: { sizeBytes: true, contentType: true },
+    });
+    if (!row) throw new Error("Missing database PDF blob.");
+    return { size: row.sizeBytes, contentType: row.contentType };
   }
   const { client, bucket } = s3Client();
   const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: pathname }));
@@ -114,8 +163,13 @@ async function headStoredPdf(pathname: string) {
 }
 
 export async function deleteStoredPdf(pathname: string) {
-  if (storageMode() === "blob") {
+  const mode = storageMode();
+  if (mode === "blob") {
     await del(pathname, blobOptions());
+    return;
+  }
+  if (mode === "db") {
+    await database().documentBlob.deleteMany({ where: { pathname } });
     return;
   }
   const { client, bucket } = s3Client();
@@ -168,12 +222,25 @@ export async function reserveDocument(actor: Actor, courseId: string, name: stri
 }
 
 export async function readPrivatePdf(pathname: string, abortSignal?: AbortSignal) {
-  if (storageMode() === "blob") {
+  const mode = storageMode();
+  if (mode === "blob") {
     const result = await get(pathname, { access: "private", abortSignal, ...blobOptions() });
     if (!result || result.statusCode !== 200 || !result.stream) {
       throw new WorkspaceError(404, "The private PDF is unavailable.");
     }
     return result.stream;
+  }
+  if (mode === "db") {
+    abortSignal?.throwIfAborted();
+    const row = await database().documentBlob.findUnique({ where: { pathname }, select: { bytes: true } });
+    if (!row?.bytes) throw new WorkspaceError(404, "The private PDF is unavailable.");
+    const data = new Uint8Array(row.bytes);
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(data);
+        controller.close();
+      },
+    });
   }
   const { client, bucket } = s3Client();
   const result = await client.send(new GetObjectCommand({ Bucket: bucket, Key: pathname }), { abortSignal }).catch(() => null);

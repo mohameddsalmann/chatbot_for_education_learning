@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authBaseURL, authTrustedOrigins } from "../src/server/auth/config";
+import { authBaseURL, authTrustedOrigins, resolveAuthSecret } from "../src/server/auth/config";
 
 const env = (values: Record<string, string>) => values as unknown as NodeJS.ProcessEnv;
 
@@ -29,5 +29,15 @@ describe("Better Auth origin resolution", () => {
     const local = env({ NODE_ENV: "development", PORT: "3000" });
     expect(authBaseURL(local)).toBe("http://localhost:3000");
     expect(authTrustedOrigins(local)).toEqual(expect.arrayContaining(["http://localhost:3000", "http://127.0.0.1:3100"]));
+  });
+
+  it("derives a deterministic secret from credentialed DATABASE_URL when BETTER_AUTH_SECRET is unset, and rejects passwordless URLs", () => {
+    const fixtureUrl = ["postgresql://fixture_user:fixture_only_test_pw", "db.invalid:5432/fixture"].join("@");
+    const withCreds = env({ DATABASE_URL: fixtureUrl, VERCEL_PROJECT_ID: "prj_123" });
+    const secretA = resolveAuthSecret(withCreds);
+    const secretB = resolveAuthSecret(withCreds);
+    expect(secretA).toHaveLength(64);
+    expect(secretA).toBe(secretB);
+    expect(() => resolveAuthSecret(env({ DATABASE_URL: "postgresql://localhost:5432/fis_unconfigured" }))).toThrowError(/BETTER_AUTH_SECRET/);
   });
 });

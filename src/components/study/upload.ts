@@ -28,7 +28,7 @@ export interface CourseDocument {
 }
 
 interface DocumentPayload { document: CourseDocument; job?: DocumentJob | null }
-export interface UploadIntent { document: CourseDocument; pathname: string; uploadMode?: "blob" | "s3" }
+export interface UploadIntent { document: CourseDocument; pathname: string; uploadMode?: "blob" | "s3" | "db" }
 export interface TransferProgress { loaded: number; total: number }
 
 export class DocumentRequestError extends Error {
@@ -143,6 +143,19 @@ export async function uploadCoursePdf(file: File, courseId: string, language: St
     form.set("uploadId", intent.document.id);
     form.set("file", file.type ? file : new File([file], file.name, { type: "application/pdf" }));
     return fromPayload(await uploadForm(form, language, signal, onProgress));
+  }
+
+  if (intent.uploadMode === "db") {
+    const chunkSize = 2_500_000;
+    for (let offset = 0; offset < file.size; offset += chunkSize) {
+      signal.throwIfAborted();
+      const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+      await documentRequest<{ received: number }>(`/api/documents/${encodeURIComponent(intent.document.id)}/chunk?offset=${offset}`, language, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: slice, signal,
+      });
+      onProgress({ loaded: Math.min(file.size, offset + slice.size), total: file.size });
+    }
+    return finalizeCoursePdf(intent.document.id, language, signal);
   }
 
   if (intent.uploadMode === "s3") {

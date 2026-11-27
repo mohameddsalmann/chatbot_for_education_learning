@@ -6,8 +6,8 @@ import { requireActor } from "@/server/auth/session";
 import { database } from "@/server/db/client";
 import { continueDocumentProcessing, documentProcessingView } from "@/server/documents/processing";
 import {
-  blobOptions, deleteStoredPdf, discardDocumentUpload, enforcePresignBudget, finalizeDocument, MAX_DOCUMENT_BYTES, MAX_SERVER_UPLOAD_BYTES,
-  ownedDocument, presignS3Upload, readPrivatePdf, removeDocument, reserveDocument, storageMode, uploadDocument,
+  appendDatabasePdfChunk, blobOptions, deleteStoredPdf, discardDocumentUpload, enforcePresignBudget, finalizeDocument,
+  MAX_DOCUMENT_BYTES, MAX_SERVER_UPLOAD_BYTES, ownedDocument, presignS3Upload, readPrivatePdf, removeDocument, reserveDocument, storageMode, uploadDocument,
 } from "@/server/documents/storage";
 import { apiError, apiJson, WorkspaceError } from "@/server/workspace/errors";
 
@@ -148,6 +148,13 @@ export async function POST(request: Request, { params }: Context) {
       const courseId = identifier.parse(form.get("courseId"));
       const uploadId = identifier.nullable().parse(form.get("uploadId"));
       return apiJson({ document: await uploadDocument(actor, courseId, file, uploadId ?? undefined) }, 201);
+    }
+    if (action === "chunk") {
+      if (storageMode() !== "db") throw new WorkspaceError(404, "Chunk upload is only active for database storage.");
+      const offset = z.coerce.number().int().min(0).max(MAX_DOCUMENT_BYTES).parse(new URL(request.url).searchParams.get("offset"));
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      await appendDatabasePdfChunk(actor.id, identifier.parse(id), offset, bytes);
+      return apiJson({ received: bytes.byteLength });
     }
     if (action === "finalize") return apiJson({ document: await finalizeDocument(actor.id, identifier.parse(id)) });
     if (action === "process") {

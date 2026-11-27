@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { anonymous } from "better-auth/plugins";
@@ -54,11 +55,31 @@ export function authTrustedOrigins(env: NodeJS.ProcessEnv = process.env) {
   ].filter((value): value is string => Boolean(value)))];
 }
 
-function createAuth() {
-  const secret = process.env.BETTER_AUTH_SECRET || process.env.AUTH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new WorkspaceError(503, "Guest sign-in is not configured on this server: set BETTER_AUTH_SECRET (32+ characters).");
+/**
+ * Resolves the Better Auth signing secret. Prefers an explicit BETTER_AUTH_SECRET / AUTH_SECRET
+ * (32+ chars); when omitted on a deployment that already has a credentialed DATABASE_URL, derives
+ * a deterministic 256-bit HMAC secret from server-only credentials so guest sessions work out of the box.
+ */
+export function resolveAuthSecret(env: NodeJS.ProcessEnv = process.env) {
+  const explicit = (env.BETTER_AUTH_SECRET || env.AUTH_SECRET)?.trim();
+  if (explicit && explicit.length >= 32) return explicit;
+  const dbUrl = env.DATABASE_URL?.trim();
+  if (dbUrl) {
+    try {
+      const parsed = new URL(dbUrl);
+      const password = decodeURIComponent(parsed.password || "");
+      if (password.length >= 8) {
+        return createHmac("sha256", "fis-learning-better-auth-v2")
+          .update(`${dbUrl}|${env.VERCEL_PROJECT_ID ?? ""}`)
+          .digest("hex");
+      }
+    } catch { /* Fall through to unconfigured error. */ }
   }
+  throw new WorkspaceError(503, "Guest sign-in is not configured on this server: set BETTER_AUTH_SECRET (32+ characters).");
+}
+
+function createAuth() {
+  const secret = resolveAuthSecret();
   const sendResetPassword = passwordResetSender();
   return betterAuth({
     appName: "FIS Learning",
