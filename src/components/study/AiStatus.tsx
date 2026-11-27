@@ -6,20 +6,42 @@ import type { AiFeature, AiFeatureStatus, AiStatusResponse } from "@/lib/ai-stat
 import { api } from "@/lib/http";
 import { tr, type Language } from "@/lib/locale";
 
+// shortcut: client-side 60s status cache + dedup across tabs so switching Tutor/Practice is instant.
+const statusCache = new Map<string, { value: AiStatusResponse; at: number }>();
+const statusInFlight = new Map<string, Promise<AiStatusResponse>>();
+const statusTtlMs = 60_000;
+
+function fetchAiStatus(path: string, force = false): Promise<AiStatusResponse> {
+  if (!force) {
+    const cached = statusCache.get(path);
+    if (cached && Date.now() - cached.at < statusTtlMs) return Promise.resolve(cached.value);
+    const pending = statusInFlight.get(path);
+    if (pending) return pending;
+  }
+  const request = api<AiStatusResponse>(path)
+    .then((value) => { statusCache.set(path, { value, at: Date.now() }); return value; })
+    .finally(() => { if (statusInFlight.get(path) === request) statusInFlight.delete(path); });
+  statusInFlight.set(path, request);
+  return request;
+}
+
 export function useAiStatus(feature: AiFeature, enabled = true, personal = false) {
   const scope = feature + ":" + personal;
-  const [incoming, setIncoming] = useState<{ scope: string; value: AiFeatureStatus }>();
+  const path = "/api/learning/status" + (personal ? "?personal=1" : "");
+  const initial = statusCache.get(path);
+  const [incoming, setIncoming] = useState<{ scope: string; value: AiFeatureStatus } | undefined>(() =>
+    initial && Date.now() - initial.at < statusTtlMs ? { scope, value: initial.value.features[feature] } : undefined,
+  );
   const [outcome, setOutcome] = useState<{ scope: string; value: AiFeatureStatus }>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!enabled) return;
-    const controller = new AbortController();
-    const path = "/api/learning/status" + (personal ? "?personal=1" : "");
-    void api<AiStatusResponse>(path, { signal: controller.signal, cache: "no-store" }).then((value) => {
-      if (!controller.signal.aborted) setIncoming({ scope, value: value.features[feature] });
+    let active = true;
+    void fetchAiStatus(path, revision > 0).then((value) => {
+      if (active) setIncoming({ scope, value: value.features[feature] });
     }).catch(() => {});
-    return () => controller.abort();
-  }, [feature, enabled, personal, scope, revision]);
+    return () => { active = false; };
+  }, [feature, enabled, path, scope, revision]);
   const status = outcome?.scope === scope ? outcome.value : incoming?.scope === scope ? incoming.value : undefined;
   useEffect(() => {
     if (!enabled || !status?.retryAfter) return;

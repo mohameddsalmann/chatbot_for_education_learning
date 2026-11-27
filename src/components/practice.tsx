@@ -46,13 +46,19 @@ function readQuizAnswers(id: string): Record<string, string> {
 function QuestionInput({ question, index, value, onChange, lang, disabled, outcome }: {
   question: Question; index: number; value: string; onChange: (value: string)=>void; lang: Language; disabled: boolean; outcome?: Feedback;
 }) {
+  const isRight = Boolean(outcome?.correct && !outcome?.reviewRequired);
+  const isWrong = Boolean(outcome && (!outcome.correct || outcome.reviewRequired));
   return <fieldset className="card stack quiz-question" disabled={disabled}>
     <legend>{index+1}. {question.prompt}</legend>
     {question.type === "SHORT" ? <label className="field">{tr(lang,"Your answer","إجابتك")}<textarea required maxLength={2000} rows={2} value={value} dir="auto" onChange={(event)=>onChange(event.target.value)} /></label> :
-      question.options.map((option)=><label className="row quiz-option" key={option}>
-        <input required type="radio" name={question.id} value={option} checked={value===option} onChange={()=>onChange(option)} /><span>{option}</span>
-      </label>)}
-    {outcome && <p className={outcome.correct && !outcome.reviewRequired ? "status-box row" : "error-line row"}><span>{outcome.reviewRequired ? tr(lang, "Review required", "تحتاج إلى مراجعة") : outcome.correct ? tr(lang, "✓ Correct", "✓ إجابة صحيحة") : tr(lang, "Needs review", "تحتاج إلى مراجعة")}</span>{(!outcome.correct || outcome.reviewRequired) && <a className="text-link" href="#quiz-feedback">{tr(lang, "Read explanation", "اقرأ الشرح")}</a>}</p>}
+      question.options.map((option)=>{
+        const selected = value === option;
+        const optionOutcome = outcome && selected ? (isRight ? "correct" : "wrong") : undefined;
+        return <label className="row quiz-option" data-outcome={optionOutcome} key={option}>
+          <input required type="radio" name={question.id} value={option} checked={selected} onChange={()=>onChange(option)} /><span>{option}</span>
+        </label>;
+      })}
+    {outcome && <p className={isRight ? "answer-correct row" : "answer-wrong row"}><span>{outcome.reviewRequired ? tr(lang, "Review required", "تحتاج إلى مراجعة") : isRight ? tr(lang, "✓ Correct", "✓ إجابة صحيحة") : tr(lang, "✕ Wrong — needs review", "✕ إجابة خاطئة — تحتاج إلى مراجعة")}</span>{isWrong && <a className="text-link" href="#quiz-feedback">{tr(lang, "Read explanation", "اقرأ الشرح")}</a>}</p>}
   </fieldset>;
 }
 
@@ -83,8 +89,8 @@ function PreparedQuiz({ lang }: { lang: Language }) {
     </form>
     {results && <section className="card stack" aria-live="polite">
       <h3><b>{t("Sample result","نتيجة النموذج")} · {results.filter((result)=>result.correct).length} / {results.length}</b></h3>
-      {results.map((item)=><div key={item.id} className="stack">
-        <b className={!item.correct ? "error-line" : undefined}>{item.correct ? t("Correct","صحيح") : t("Review this answer","راجع هذه الإجابة")}</b>
+      {results.map((item)=><div key={item.id} className={item.correct ? "answer-correct stack" : "answer-wrong stack"}>
+        <b>{item.correct ? t("✓ Correct","✓ إجابة صحيحة") : t("✕ Wrong — review this answer","✕ إجابة خاطئة — راجع هذه الإجابة")}</b>
         <p>{item.explanation}</p><Link className="text-link" href={"/courses/sample#"+item.source}>{t("Read the source","اقرأ المصدر")}</Link>
       </div>)}
     </section>}
@@ -217,15 +223,18 @@ export function Practice({ lang, courseId, topicId, attemptId, quizId, sample }:
       {error && <p role="alert" className="error-line">{error}</p>}
       {feedback && <section id="quiz-feedback" className="card stack" aria-live="polite">
         <h2 className="section-title">{t("Feedback","الملاحظات")}{score && " · "+score.score+" / "+score.total}</h2>
-        {feedback.map((item,index)=><article className="stack" key={item.questionId}>
-          <b>{index+1}. {item.reviewRequired ? t("Review required","تحتاج إلى مراجعة") : item.correct ? t("Correct","صحيح") : t("Review this answer","راجع الإجابة")}</b>
+        {feedback.map((item,index)=>{
+          const isRight = Boolean(item.correct && !item.reviewRequired);
+          return <article className={isRight ? "answer-correct stack" : "answer-wrong stack"} key={item.questionId}>
+          <b>{index+1}. {item.reviewRequired ? t("Review required","تحتاج إلى مراجعة") : isRight ? t("✓ Correct","✓ إجابة صحيحة") : t("✕ Wrong — review this answer","✕ إجابة خاطئة — راجع الإجابة")}</b>
           {item.given && <p className="muted">{t("Your answer", "إجابتك")} · {item.given}</p>}
           <p>{item.explanation}</p><p className="muted">{t("Expected answer","الإجابة المتوقعة")} · {item.ideal}</p>
           {item.correctConcepts?.length ? <p>{t("Correct concepts","المفاهيم الصحيحة")} · {item.correctConcepts.join(", ")}</p> : null}
           {item.missingConcepts?.length ? <p>{t("Missing concepts","المفاهيم الناقصة")} · {item.missingConcepts.join(", ")}</p> : null}
           {item.incorrectStatements?.length ? <p>{t("Incorrect statements","عبارات غير صحيحة")} · {item.incorrectStatements.join(", ")}</p> : null}
           {item.sources?.map((source)=><Link className="text-link" key={source.id} href={sourceHref(source)}>{source.title || t("Source","المصدر")} · {source.page}</Link>)}
-        </article>)}
+        </article>;
+        })}
         {feedback.some(({ correct, reviewRequired }) => correct !== true || reviewRequired) && <p className="muted">{t("Review the cited pages before trying these questions again.","راجع الصفحات المشار إليها قبل تجربة هذه الأسئلة مجدداً.")}</p>}
         <div className="row">
           {quiz && <Button type="button" variant="secondary" onClick={retry}>{t("Try these questions again", "جرّب هذه الأسئلة مجدداً")}</Button>}

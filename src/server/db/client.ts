@@ -9,7 +9,7 @@ export function database() {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) throw new WorkspaceError(503, "The learning workspace database is not configured.");
   cache.fisPrisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: url, max: 4, connectionTimeoutMillis: 15_000 }),
+    adapter: new PrismaPg({ connectionString: url, max: 8, connectionTimeoutMillis: 15_000 }),
   });
   return cache.fisPrisma;
 }

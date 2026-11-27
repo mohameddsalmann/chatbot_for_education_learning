@@ -69,20 +69,32 @@ async function diagnosticsFor(ownerId: string, limits: Limits): Promise<AiDiagno
   };
 }
 
+const catalogCache = new Map<string, { value: Awaited<ReturnType<typeof gateway.catalog>> | null; at: number }>();
+const catalogTtlMs = 60_000;
+
 export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
   const personal = query.get("personal") === "1";
+  const detailed = query.get("diagnostics") === "1";
   const now = new Date();
   const day = new Date(Math.floor(now.getTime() / dayMs) * dayMs);
   const minute = new Date(Math.floor(now.getTime() / minuteMs) * minuteMs);
   const dayWait = Math.ceil((day.getTime() + dayMs - now.getTime()) / 1000);
   const minuteWait = Math.ceil((minute.getTime() + minuteMs - now.getTime()) / 1000);
   const actor = await getActor(request.headers).catch(() => null);
-  const [catalog, limits] = await Promise.all([
-    gateway.catalog(personal ? undefined : async (scope) => {
+  const cacheKey = personal ? "personal" : "shared";
+  const cachedCatalog = !detailed ? catalogCache.get(cacheKey) : undefined;
+  const loadCatalog = cachedCatalog && Date.now() - cachedCatalog.at < catalogTtlMs
+    ? Promise.resolve(cachedCatalog.value)
+    : gateway.catalog(personal ? undefined : async (scope) => {
       const row = await database().aiProviderCooldown.findUnique({ where: { scope } }).catch(() => null);
       return row && row.until > now ? { ...row, status: row.status as AiErrorCode, retryCategory: row.retryCategory ?? undefined } : null;
-    }).catch(() => null),
+    }).catch(() => null).then((value) => {
+      if (value) catalogCache.set(cacheKey, { value, at: Date.now() });
+      return value;
+    });
+  const [catalog, limits] = await Promise.all([
+    loadCatalog,
     learnerLimits(actor, now, day, minute).catch(() => []),
   ]);
   const empty = (kind: string) => limits.some((limit) => limit.kind === kind && limit.remaining === 0);
@@ -101,7 +113,6 @@ export async function GET(request: Request) {
       return route;
     }));
   }
-  const detailed = query.get("diagnostics") === "1";
   const diagnostics = detailed && actor ? await diagnosticsFor(actor.id, limits).catch(() => null) : undefined;
   const result: AiStatusResponse = {
     features: Object.fromEntries(featureKinds.map((kind) => [kind, feature(kind)])) as AiStatusResponse["features"],
@@ -109,5 +120,10 @@ export async function GET(request: Request) {
     diagnostics,
     catalog: detailed ? catalog ?? undefined : undefined,
   };
-  return Response.json(result, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
+  return Response.json(result, {
+    headers: {
+      "Cache-Control": detailed ? "private, no-store" : "private, max-age=30, stale-while-revalidate=60",
+      Vary: "Cookie",
+    },
+  });
 }

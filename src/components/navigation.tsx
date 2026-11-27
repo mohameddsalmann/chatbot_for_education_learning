@@ -21,7 +21,7 @@ export function Navigation({ language }: { language: Language }) {
   ] as const;
   const nav = () => links.map(([href, en, ar, Icon]) => {
     const active = current === href || current.startsWith(href + "/") || href === "/dashboard" && current.startsWith("/courses/");
-    return <Link key={href} href={href} aria-current={active ? "page" : undefined} onClick={() => { if (mobileMenu.current) mobileMenu.current.open = false; }}><Icon size={16} aria-hidden="true" />{tr(language,en,ar)}</Link>;
+    return <Link key={href} href={href} prefetch={true} aria-current={active ? "page" : undefined} onClick={() => { if (mobileMenu.current) mobileMenu.current.open = false; }}><Icon size={16} aria-hidden="true" />{tr(language,en,ar)}</Link>;
   });
   return <header className="site-header">
     <div className="page-width header-inner">

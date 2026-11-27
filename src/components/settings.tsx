@@ -14,6 +14,7 @@ import { clearStudyDrafts } from "@/lib/study-drafts";
 import { Button } from "./ui/button";
 import { Combobox } from "./ui/combobox";
 import { AiStatus } from "./study/AiStatus";
+import { invalidateDashboardCache } from "./workspace";
 
 type Theme = "light" | "dark" | "system";
 const keyPattern = /^sk-or-v1-[a-f0-9]{64}$/i;
@@ -155,6 +156,7 @@ export function Settings({ lang, theme, resetToken }: { lang: Language; theme: T
       const result = accountMode==="signup" ? await authClient.signUp.email({ name:String(fields.get("name")),email,password })
         : await authClient.signIn.email({email,password});
       if (result.error) throw new Error(result.error.message || t("Could not sign in.","تعذّر تسجيل الدخول."));
+      invalidateDashboardCache();
       await refetch(); router.refresh();
       setNotice(t("Your account is active.","حسابك مفعّل."));
     } catch (err) { report(err); }
@@ -196,6 +198,7 @@ export function Settings({ lang, theme, resetToken }: { lang: Language; theme: T
       const confirmation = new FormData(event.currentTarget).get("confirmation");
       await api("/api/workspace/account",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});
       await authClient.signOut();
+      invalidateDashboardCache();
       clearStudyDrafts();
       setPersonalKey(""); await refetch();
       deleteDialog.current?.close(); router.refresh();
@@ -244,7 +247,7 @@ export function Settings({ lang, theme, resetToken }: { lang: Language; theme: T
       {session?.user && <div className="row">
         <Button variant="secondary" disabled={busy} onClick={()=>void exportData()}>{t("Export workspace data","تصدير بيانات مساحة العمل")}</Button>
         <Button variant="quiet" disabled={busy} onClick={()=>deleteDialog.current?.showModal()}>{t("Delete workspace","حذف مساحة العمل")}</Button>
-        <Button variant="quiet" onClick={async()=>{await authClient.signOut();clearStudyDrafts();setPersonalKey("");await refetch();router.refresh();}}>{t("Sign out","تسجيل الخروج")}</Button>
+        <Button variant="quiet" onClick={async()=>{await authClient.signOut();invalidateDashboardCache();clearStudyDrafts();setPersonalKey("");await refetch();router.refresh();}}>{t("Sign out","تسجيل الخروج")}</Button>
       </div>}
       <div><Button variant="quiet" onClick={()=>{localStorage.removeItem(sampleResultsKey);setNotice(t("Sample attempts cleared on this device.","مُسحت محاولات النموذج من هذا الجهاز."));}}>{t("Clear local sample attempts","امسح محاولات النموذج المحلية")}</Button></div>
     </section>

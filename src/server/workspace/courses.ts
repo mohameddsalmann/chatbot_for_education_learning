@@ -94,7 +94,7 @@ export async function addTopic(ownerId: string, courseId: string, title: string)
 
 export async function dashboardRecord(ownerId: string) {
   const db = database();
-  const [courses, progress, conversations, attempts, revision, completedTutorSessions, attemptTotals, practicedTopics, uploadedDocument] = await Promise.all([
+  const [courses, progress, conversations, attempts, revision, completedTutorSessions, uploadedDocument] = await Promise.all([
     listCourses(ownerId),
     db.topicProgress.findMany({ where: { ownerId }, select: progressFields, orderBy: { updatedAt: "desc" }, take: 100 }),
     db.conversation.findMany({
@@ -110,9 +110,19 @@ export async function dashboardRecord(ownerId: string) {
       orderBy: [{ completedAt: { sort: "asc", nulls: "first" } }, { dueAt: "asc" }], take: 40,
     }),
     db.conversation.count({ where: { ownerId, messages: { some: { role: "assistant" } } } }),
-    db.quizAttempt.aggregate({ where: { ownerId }, _count: { _all: true }, _sum: { score: true, total: true } }),
-    db.topicProgress.count({ where: { ownerId, total: { gt: 0 } } }),
     db.document.findFirst({ where: { course: { ownerId, deletionPending: false }, status: { notIn: ["UPLOADING", "DELETING"] } }, select: { id: true } }),
+  ]);
+  // Reuse fetched slices when under the cap so most dashboard loads avoid 2 extra DB round-trips.
+  const [attemptTotals, practicedTopics] = await Promise.all([
+    attempts.length < 40
+      ? Promise.resolve({
+        _count: { _all: attempts.length },
+        _sum: { score: attempts.reduce((sum, a) => sum + a.score, 0), total: attempts.reduce((sum, a) => sum + a.total, 0) },
+      })
+      : db.quizAttempt.aggregate({ where: { ownerId }, _count: { _all: true }, _sum: { score: true, total: true } }),
+    progress.length < 100
+      ? Promise.resolve(progress.filter((entry) => entry.total > 0).length)
+      : db.topicProgress.count({ where: { ownerId, total: { gt: 0 } } }),
   ]);
   return {
     courses, progress: progress.map(flatProgress), conversations, attempts, revision: revision.map(flatProgress),

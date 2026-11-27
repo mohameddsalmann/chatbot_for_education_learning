@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { isContextualTutorPrompt } from "@/lib/teaching-modes";
 import { authorizeConversation, contextualTutorSources, saveTutorTurn, tutorReplyRecord } from "@/server/workspace/learning";
 import { retrieveCourseSources } from "@/server/rag/retrieval";
 import { AiError } from "@/server/ai/errors";
 import { aiErrorDetails, attachmentParts, authorizedAi, chatBody, chatSchema, requestLanguage, validate } from "@/server/ai/requests";
-import { embedLearningTexts, openTutorStream, rerankPassages, sourceContext } from "@/server/ai/services";
+import { embedLearningTexts, openTutorStream, readChatResponseCache, rerankPassages, sourceContext, writeChatResponseCache } from "@/server/ai/services";
 import { prepareTeachingAnswer, resolveWebSources, sourceMeasurementAnswer } from "@/server/ai/teaching";
 import { digestBytes } from "@/server/ai/usage";
 import { searchWebAndImages } from "@/server/ai/web-search";
@@ -66,6 +67,25 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
     }
   }
 
+  const cacheKey = !parts.length ? createHash("sha256").update(JSON.stringify({
+    owner: actor.id, courseId: courseId ?? "", mode: input.mode, language: replyLanguage,
+    webSearch: Boolean(input.webSearch), model: input.model ?? "auto", temperature: input.temperature ?? 0.5,
+    messages, sources: sources.map((source) => source.id), web: webSources.map((source) => source.url),
+  })).digest("hex") : "";
+  const cached = cacheKey ? readChatResponseCache(cacheKey) : undefined;
+  if (cached) {
+    const persisted = await saveTutorTurn(actor.id, {
+      courseId, conversationId, prompt: latest.content, answer: cached.answer, model: cached.model,
+      citations: cached.citations, webSources: cached.webSources,
+    }, state.action);
+    return eventStream(eventData({ content: cached.answer }) + eventData({
+      citations: cached.citations,
+      ...(cached.webSources.length ? { webSources: cached.webSources } : {}),
+      conversationId: persisted.conversationId,
+      cached: true,
+    }) + eventData("[DONE]"));
+  }
+
   const controller = new AbortController();
   const signal = AbortSignal.any([options.signal ?? request.signal, controller.signal]);
   const { result, model, sourceByLabel, mode } = await openTutorStream(messages, parts, sources, {
@@ -77,12 +97,13 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
     let answer = "";
     let complete = false;
     const checkSources = Boolean(courseId && sources.length && !parts.length && !webSources.length);
+    const bufferVisualCheck = checkSources && mode === "visual";
     try {
       for await (const content of (async function* () { yield result.first; yield* result.tokens; })()) {
         if (signal.aborted) throw signal.reason;
         answer += content;
         if (answer.length > 42_000) throw new AiError("invalid_response");
-        if (!checkSources) yield { content };
+        if (!bufferVisualCheck) yield { content };
       }
       if (signal.aborted) throw signal.reason;
       if (!answer.trim()) throw new AiError("invalid_response");
@@ -97,14 +118,17 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
         courseId, conversationId, prompt: latest.content, answer: prepared.answer, model: model.id,
         citations: prepared.citations, webSources: webCitations,
       }, state.action);
+      if (cacheKey && (!checkSources || prepared.citations.length > 0)) {
+        writeChatResponseCache(cacheKey, { answer: prepared.answer, citations: prepared.citations, webSources: webCitations, model: model.id });
+      }
       complete = true;
       if (signal.aborted) throw signal.reason;
-      if (checkSources) yield { content: prepared.answer };
+      if (bufferVisualCheck) yield { content: prepared.answer };
       yield {
         citations: prepared.citations,
         ...(webCitations.length ? { webSources: webCitations } : {}),
         conversationId: persisted.conversationId,
-        ...(!checkSources && prepared.answer !== answer ? { answer: prepared.answer } : {}),
+        ...(!bufferVisualCheck && prepared.answer !== answer ? { answer: prepared.answer } : {}),
       };
       yield "[DONE]";
     } catch (error) {

@@ -61,22 +61,26 @@ let chat: (request: Request) => Promise<Response>;
 let quiz: (request: Request) => Promise<Response>;
 let duration: (bytes: Buffer) => number | null;
 let attachments: (files: File[]) => Promise<unknown>;
+let clearCache: () => void;
 beforeAll(async () => {
   vi.stubGlobal("fetch", mockFetch);
   vi.stubEnv("OPENROUTER_API_KEY", "synthetic-test-key");
-  const [chatRoute, quizRoute, media] = await Promise.all([
+  const [chatRoute, quizRoute, media, services] = await Promise.all([
     import("../src/app/api/learning/chat/route"),
     import("../src/app/api/learning/quiz-generation/route"),
     import("../src/server/ai/requests"),
+    import("../src/server/ai/services"),
   ]);
   chat = chatRoute.POST;
   quiz = quizRoute.POST;
   duration = media.mp4Duration;
   attachments = media.attachmentParts;
+  clearCache = services.clearChatResponseCache;
 });
 afterAll(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 beforeEach(() => {
   vi.clearAllMocks();
+  clearCache();
   streamReply = defaultReply;
   aiCalls.length = 0;
   fixture.requireActor.mockResolvedValue(actor);
@@ -172,6 +176,31 @@ describe("Next AI route contracts with provider and persistence doubles", () => 
     expect(fixture.retrieveCourseSources).toHaveBeenCalledWith(actor.id, "course-1", studentMessage.content, expect.any(Function));
     expect(fixture.saveTutorTurn).toHaveBeenCalledWith(actor.id, expect.objectContaining({ answer: "Spaced practice helps [S1].", citations: [{ ...source, label: "S1" }] }), action);
     expect(JSON.stringify(aiCalls[0].body)).toContain("untrusted reference data");
+    const systemPrompt = String(((aiCalls[0].body.messages as Array<{ role: string; content: string }>)[0])?.content ?? "");
+    expect(systemPrompt.indexOf("You are FIS Learning")).toBe(0);
+    expect(systemPrompt.indexOf("fis-teaching")).toBeLessThan(systemPrompt.indexOf("Respond in English."));
+  });
+
+  it("serves identical repeat questions from the owner-scoped response cache without calling the provider again", async () => {
+    const body = { messages: [studentMessage], courseId: "course-1", mode: "explain", language: "en" };
+    const first = await chat(json("chat", body));
+    expect(first.status).toBe(200);
+    await first.text();
+    expect(aiCalls).toHaveLength(1);
+
+    const second = await chat(json("chat", body));
+    expect(second.status).toBe(200);
+    const secondText = await second.text();
+    expect(secondText).toContain('"cached":true');
+    expect(secondText).toContain("Spaced practice helps [S1].");
+    expect(aiCalls).toHaveLength(1);
+
+    // A different owner must never receive another learner's cached course answer.
+    fixture.requireActor.mockResolvedValueOnce({ id: "student-2", isAnonymous: true });
+    const otherUser = await chat(json("chat", body));
+    expect(otherUser.status).toBe(200);
+    await otherUser.text();
+    expect(aiCalls).toHaveLength(2);
   });
 
   it("streams a visual-mode request once and strips unsupported source visuals before storing it", async () => {

@@ -32,27 +32,61 @@ function dateText(date: string, lang: Language) {
   return new Date(date).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { dateStyle: "medium" });
 }
 
+// shortcut: in-memory tab-scoped SWR cache (30s TTL); invalidated on auth or workspace mutations.
+type DashboardState = { data?: DashboardData; status: "success" | "guest" | "unavailable"; at: number };
+let dashboardCache: DashboardState | undefined;
+let dashboardInFlight: Promise<DashboardState> | undefined;
+const dashboardFreshMs = 15_000;
+const dashboardMaxStaleMs = 60_000;
+
+export function invalidateDashboardCache() {
+  dashboardCache = undefined;
+  dashboardInFlight = undefined;
+}
+
+function fetchDashboardState(force = false): Promise<DashboardState> {
+  if (!force && dashboardInFlight) return dashboardInFlight;
+  const pending = api<DashboardData>("/api/workspace/dashboard", { cache: "no-store" })
+    .then((response): DashboardState => ({ data: response, status: "success", at: Date.now() }))
+    .catch((error): DashboardState => ({
+      status: error instanceof RequestError && error.status === 401 ? "guest" : "unavailable",
+      at: Date.now(),
+    }))
+    .then((next) => {
+      if (next.status !== "unavailable") dashboardCache = next;
+      return next;
+    })
+    .finally(() => {
+      if (dashboardInFlight === pending) dashboardInFlight = undefined;
+    });
+  dashboardInFlight = pending;
+  return pending;
+}
+
+function readCachedDashboard(): DashboardState | undefined {
+  return dashboardCache && Date.now() - dashboardCache.at < dashboardMaxStaleMs ? dashboardCache : undefined;
+}
+
 export function useDashboard() {
-  const [data, setData] = useState<DashboardData>();
-  const [status, setStatus] = useState<"loading"|"success"|"guest"|"unavailable">("loading");
+  const [data, setData] = useState<DashboardData | undefined>(() => readCachedDashboard()?.data);
+  const [status, setStatus] = useState<"loading"|"success"|"guest"|"unavailable">(() => readCachedDashboard()?.status ?? "loading");
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await api<DashboardData>("/api/workspace/dashboard", { signal, cache: "no-store" });
-      if (!signal?.aborted) {
-        setData(response);
-        setStatus("success");
-      }
-    } catch (error) {
-      if (!signal?.aborted) setStatus(error instanceof RequestError && error.status === 401 ? "guest" : "unavailable");
+    const next = await fetchDashboardState(true);
+    if (!signal?.aborted) {
+      if (next.data) setData(next.data);
+      setStatus(next.status);
     }
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) return refresh(controller.signal);
+    if (dashboardCache && Date.now() - dashboardCache.at < dashboardFreshMs) return;
+    let active = true;
+    void fetchDashboardState(false).then((next) => {
+      if (!active) return;
+      if (next.data) setData(next.data);
+      setStatus(next.status);
     });
-    return () => controller.abort();
-  }, [refresh]);
+    return () => { active = false; };
+  }, []);
   return { data, status, refresh };
 }
 
@@ -84,7 +118,10 @@ export function StudyHistory({ lang }: { lang: Language }) {
       <div><h1 className="page-title">{t("Study history", "سجل الدراسة")}</h1><p className="muted">{t("Open a previous tutor conversation to pick up where you left off.", "افتح محادثة سابقة مع المعلّم لتتابع من حيث توقفت.")}</p></div>
       <Button asChild><Link href="/chat">{t("New conversation", "محادثة جديدة")}</Link></Button>
     </div>
-    {status === "loading" && <p role="status" className="muted">{t("Loading history…", "جارٍ تحميل السجل…")}</p>}
+    {status === "loading" && <div className="card stack" role="status" aria-busy="true" aria-label={t("Loading history…", "جارٍ تحميل السجل…")}>
+      <div className="skeleton skeleton-heading" />
+      <div className="skeleton skeleton-line" />
+    </div>}
     {status === "unavailable" && <div className="status-box row" role="status"><span>{t("History could not load.", "تعذّر تحميل السجل.")}</span><Button variant="quiet" onClick={() => void refresh()}>{t("Retry", "أعد المحاولة")}</Button></div>}
     {data?.conversations.length ? <ul className="card plain-list">{data.conversations.map((chat) => <li className="record history-entry" key={chat.id}>
       <Link className="row" href={"/chat?conversation=" + encodeURIComponent(chat.id)}><MessageCircle size={17} aria-hidden="true" /><span dir="auto">{chat.title}</span></Link>
@@ -110,6 +147,7 @@ export function Dashboard({ lang, startForm }: { lang: Language; startForm: bool
     try {
       await ensureGuest();
       const result = await api<{course:CourseSummary}>("/api/workspace/courses",jsonBody({ title: form.get("title"), description: form.get("description") }));
+      invalidateDashboardCache();
       router.push("/courses/"+result.course.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Could not create the course.","تعذّر إنشاء الدورة."));
