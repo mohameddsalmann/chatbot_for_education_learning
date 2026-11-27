@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { getCourseSources, retrieveCourseSources } from "@/server/rag/retrieval";
 import { authorizeTopic, quizRecord, saveGeneratedQuiz } from "@/server/workspace/learning";
+import { AiError } from "@/server/ai/errors";
+import { inspectUserPrompt } from "@/server/ai/guardrails";
 import { authorizedAi, identifier, jsonBody, languageSchema, modelSchema, validate } from "@/server/ai/requests";
 import { embedLearningTexts, generateStudyQuiz, rerankPassages } from "@/server/ai/services";
 
@@ -18,6 +20,7 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
   setLanguage(input.language);
   const { courseId, topicId, language } = input;
   const topic = topicId ? (await authorizeTopic(actor.id, courseId, topicId)).title : input.topic;
+  if (topic && inspectUserPrompt(topic, language ?? "en").blocked) throw new AiError("content_blocked");
   const state = await usage.begin("quiz", input);
   if (state.replay) return Response.json({ quiz: await quizRecord(actor.id, state.record.resultRef!) }, { status: 201, headers: { "Cache-Control": "no-store" } });
   await usage.local("retrieval");

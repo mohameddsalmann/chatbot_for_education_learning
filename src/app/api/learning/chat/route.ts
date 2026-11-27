@@ -3,6 +3,7 @@ import { isContextualTutorPrompt } from "@/lib/teaching-modes";
 import { authorizeConversation, contextualTutorSources, saveTutorTurn, tutorReplyRecord } from "@/server/workspace/learning";
 import { retrieveCourseSources } from "@/server/rag/retrieval";
 import { AiError } from "@/server/ai/errors";
+import { containsPromptLeakage, inspectUserPrompt, leakageRefusal } from "@/server/ai/guardrails";
 import { aiErrorDetails, attachmentParts, authorizedAi, chatBody, chatSchema, requestLanguage, validate } from "@/server/ai/requests";
 import { embedLearningTexts, openTutorStream, readChatResponseCache, rerankPassages, sourceContext, writeChatResponseCache } from "@/server/ai/services";
 import { prepareTeachingAnswer, resolveWebSources, sourceMeasurementAnswer } from "@/server/ai/teaching";
@@ -43,6 +44,16 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
     }) + eventData("[DONE]"));
   }
   const replyLanguage = language ?? requestLanguage(request);
+  const verdict = inspectUserPrompt(latest.content, replyLanguage);
+  if (verdict.blocked) {
+    const persisted = await saveTutorTurn(actor.id, {
+      courseId, conversationId, prompt: latest.content, answer: verdict.refusal, model: "fis/guardrail",
+      citations: [], webSources: [],
+    }, state.action);
+    return eventStream(eventData({ content: verdict.refusal }) + eventData({
+      citations: [], conversationId: persisted.conversationId, guardrail: verdict.category,
+    }) + eventData("[DONE]"));
+  }
   const priorReply = messages.at(-2);
   const reused = contextual && courseId && conversationId && !parts.length && priorReply?.role === "assistant"
     ? await contextualTutorSources(actor.id, courseId, conversationId, priorReply.content) : [];
@@ -108,11 +119,14 @@ export const POST = authorizedAi(async (request, actor, options, setLanguage, us
       if (signal.aborted) throw signal.reason;
       if (!answer.trim()) throw new AiError("invalid_response");
       const candidate = prepareTeachingAnswer(answer, sourceByLabel, replyLanguage, mode === "visual", latest.content);
-      const prepared = checkSources && !candidate.citations.length ? {
+      const checked = containsPromptLeakage(candidate.answer)
+        ? { citations: [], answer: leakageRefusal(replyLanguage) }
+        : candidate;
+      const prepared = checkSources && !checked.citations.length ? {
         citations: [], answer: replyLanguage === "ar"
           ? "ملقتش في المحاضرة دليل كافي يجاوب على السؤال. جرّب تسأل عن نقطة محددة في النص أو أضف مصدر يغطّيها."
           : "I couldn't verify an answer from the course material. Try a more specific question about the text or add a source that covers it.",
-      } : candidate;
+      } : checked;
       const webCitations = resolveWebSources(prepared.answer, webSources);
       const persisted = await saveTutorTurn(actor.id, {
         courseId, conversationId, prompt: latest.content, answer: prepared.answer, model: model.id,

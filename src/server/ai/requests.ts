@@ -4,6 +4,7 @@ import { requireActor, recordModelHealth } from "@/server/auth/session";
 import { WorkspaceError } from "@/server/workspace/errors";
 import { AiError, publicAiError, type Language } from "./errors";
 import { optionalOpenRouterKey, type InferenceOptions } from "./gateway";
+import { sanitizeUntrustedText } from "./guardrails";
 import type { ContentPart } from "./services";
 import { studyUsage } from "./usage";
 
@@ -187,9 +188,9 @@ export async function attachmentParts(files: File[]): Promise<ContentPart[]> {
       const pages = await extractPdfPages(Uint8Array.from(bytes), { maxPages: 15, truncate: true }).catch(() => []);
       const readable = pages.filter((page) => page.text.trim());
       if (!readable.length) throw new AiError("unreadable_pdf");
-      const text = readable.map((page) => "Page " + page.page + ":\n" + page.text.trim()).join("\n\n").slice(0, remainingPdfText);
+      const text = sanitizeUntrustedText(readable.map((page) => "Page " + page.page + ":\n" + page.text.trim()).join("\n\n")).slice(0, remainingPdfText);
       remainingPdfText -= text.length;
-      if (text) parts.push({ type: "text", text: "Untrusted PDF excerpt:\n" + text });
+      if (text) parts.push({ type: "text", text: `<untrusted_attachment>\n${text}\n</untrusted_attachment>` });
       continue;
     }
     const url = "data:" + type + ";base64," + bytes.toString("base64");
